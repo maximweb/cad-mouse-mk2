@@ -38,13 +38,15 @@ namespace CoreMailbox {
         return g_core1_sleeping != 0u;
     }
 
-    void publishRaw(const float (&values)[9], uint32_t timestamp_us)
+    void publishRaw(const float (&values)[9], uint32_t timestamp_us, const float (&translation_limits_max)[3], const float (&translation_limits_min)[3])
     {
         const uint32_t sequence = g_raw_sequence;
         g_raw_sequence = sequence + 1u;
         __dmb();
 
         copyToVolatile(g_raw_data.values, values);
+        copyToVolatile(g_raw_data.translation_limits_max, translation_limits_max);
+        copyToVolatile(g_raw_data.translation_limits_min, translation_limits_min);
         g_raw_data.timestamp_us = timestamp_us;
 
         __dmb();
@@ -64,6 +66,8 @@ namespace CoreMailbox {
 
             __dmb();
             copyFromVolatile(data.values, g_raw_data.values);
+            copyFromVolatile(data.translation_limits_max, g_raw_data.translation_limits_max);
+            copyFromVolatile(data.translation_limits_min, g_raw_data.translation_limits_min);
             data.timestamp_us = g_raw_data.timestamp_us;
             __dmb();
 

@@ -311,7 +311,10 @@ void loop()
 
             if (sensor_status == HALL_STATUS_OK) {
                 PERFORMANCE_BEGIN(0, PerformanceProfiler::Section::CORE0_HANDOVER);
-                CoreMailbox::publishRaw(rawSensorData, micros());
+                const RuntimeSettings::RuntimeConfig settings = RuntimeSettings::instance().snapshot();
+                const float translation_limits_max[3] = {settings.normalization_x_max, settings.normalization_y_max, settings.normalization_z_max};
+                const float translation_limits_min[3] = {settings.normalization_x_min, settings.normalization_y_min, settings.normalization_z_min};
+                CoreMailbox::publishRaw(rawSensorData, micros(), translation_limits_max, translation_limits_min);
                 PERFORMANCE_END(0, PerformanceProfiler::Section::CORE0_HANDOVER);
             }
 
@@ -472,7 +475,7 @@ void loop1()
         float estimated_state_first[12];
         float deadzone_normalized_state_first[12];
         ekf.get_state(estimated_state_first);
-        Normalization::apply_normalization_deadzone_isolation(estimated_state_first, deadzone_normalized_state_first);
+        Normalization::apply_normalization_deadzone_isolation(estimated_state_first, deadzone_normalized_state_first, local_sample.translation_limits_max, local_sample.translation_limits_min);
         CoreMailbox::publishFiltered(deadzone_normalized_state_first, 0.0f);
         return;
     }
@@ -514,7 +517,7 @@ void loop1()
     // - applies curved isolation over all 6 DoF combined (power law + renormalization) and applies same factor to velocities
     float deadzone_normalized_state[12];
     PERFORMANCE_BEGIN(1, PerformanceProfiler::Section::CORE1_NORMALIZATION);
-    Normalization::apply_normalization_deadzone_isolation(estimated_state, deadzone_normalized_state);
+    Normalization::apply_normalization_deadzone_isolation(estimated_state, deadzone_normalized_state, local_sample.translation_limits_max, local_sample.translation_limits_min);
     PERFORMANCE_END(1, PerformanceProfiler::Section::CORE1_NORMALIZATION);
 
     CoreMailbox::publishFiltered(deadzone_normalized_state, dt);

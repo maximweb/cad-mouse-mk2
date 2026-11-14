@@ -21,6 +21,8 @@
 
 #define LED_COUNT 8
 #define LED_BRIGHTNESS 40                              // 0..255; base brightness for permanent LED effects
+#define LED_MASTER_ENABLED true
+#define LED_STATUS_DIM_BRIGHTNESS 8
 #define LED_BOOT_COLOR 0xFFFF00                        // Yellow
 #define LED_ERROR_COLOR 0xFF0000                       // Red
 #define LED_SUCCESS_COLOR 0x00FF00                     // Green

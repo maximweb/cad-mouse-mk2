@@ -1,33 +1,58 @@
 #pragma once
 
 #include "config.h"
+#include "runtime_settings_parameter.h"
 
 #include <Arduino.h>
 
 class RuntimeSettings {
 public:
-    enum class SetResult {
-        APPLIED,
-        UNKNOWN_PARAMETER,
-        INVALID_VALUE,
+    struct RuntimeConfig {
+        uint8_t led_brightness{LED_BRIGHTNESS};
+        bool input_glow_enabled{LED_USE_INPUT_GLOW_EFFECT};
+        bool led_master_enabled{LED_MASTER_ENABLED};
+        uint8_t led_status_dim_brightness{LED_STATUS_DIM_BRIGHTNESS};
+        uint32_t led_running_color{LED_RUNNING_COLOR};
+        uint32_t led_running_without_calibration_color{LED_RUNNING_WITHOUT_CALIBRATION_COLOR};
+        uint32_t led_input_glow_color{LED_INPUT_GLOW_COLOR};
+        uint8_t led_input_glow_min_brightness{LED_INPUT_GLOW_MIN_BRIGHTNESS};
+        uint8_t led_input_glow_max_brightness{LED_INPUT_GLOW_MAX_BRIGHTNESS};
+        float normalization_x_max{NORMALIZATION_X_MAX};
+        float normalization_x_min{NORMALIZATION_X_MIN};
+        float normalization_y_max{NORMALIZATION_Y_MAX};
+        float normalization_y_min{NORMALIZATION_Y_MIN};
+        float normalization_z_max{NORMALIZATION_Z_MAX};
+        float normalization_z_min{NORMALIZATION_Z_MIN};
     };
 
-    static constexpr uint8_t PARAMETER_LED_BRIGHTNESS = 0x01;
-    static constexpr uint8_t PARAMETER_INPUT_GLOW_ENABLED = 0x02;
+    enum class SetResult {
+        APPLIED,
+        APPLIED_NOT_SAVED,
+        UNKNOWN_KEY,
+        INVALID_VALUE,
+    };
 
     static RuntimeSettings& instance();
 
     bool begin();
     void task();
 
+    RuntimeConfig snapshot() const;
     uint8_t ledBrightness() const;
     bool inputGlowEnabled() const;
+    bool ledMasterEnabled() const;
+    uint8_t ledStatusDimBrightness() const;
+    uint32_t ledRunningColor() const;
+    uint32_t ledRunningWithoutCalibrationColor() const;
+    uint32_t ledInputGlowColor() const;
+    uint8_t ledInputGlowMinBrightness() const;
+    uint8_t ledInputGlowMaxBrightness() const;
 
-    SetResult setParameter(uint8_t parameter_id, uint8_t value);
+    bool getParameter(RuntimeSettingsParameter::Key key, uint32_t& value) const;
+    SetResult setParameter(RuntimeSettingsParameter::Key key, uint32_t value);
 
 private:
-    uint8_t m_led_brightness{LED_BRIGHTNESS};
-    bool m_input_glow_enabled{LED_USE_INPUT_GLOW_EFFECT};
+    RuntimeConfig m_config{};
     bool m_dirty{false};
     uint32_t m_last_change_time_ms{0};
     bool m_save_error_logged{false};

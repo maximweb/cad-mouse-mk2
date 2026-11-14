@@ -59,7 +59,7 @@ The core idea was to improve the sensor processing / motion engine with
 - The sensor data are read in main loop and sent to Core1 for filtering
 - an Extended Kalman filter based on the physics model then filter and predicts smooth x,y,z,rx,ry,rz state, as well as their (angular) velocities vx,vy,vz,vrx,vry,vrz
 - Postprocessing does
-  - normalize the translation (mm) and rotation (deg / rad) to [-1,1] -> still need to expose the limits
+  - normalize the translation (mm) and rotation (deg / rad) to [-1,1]; translation limits are runtime-adjustable over the settings CDC interface
   - translation and rotation vectors are independently deadzones by calculating their vector magnitude, so we don't have any jitter in neutral position
   - to isolate movements, the combined state vector is cubed and renomarlized to pronounce movements of a dominant axis
 
@@ -83,27 +83,36 @@ Initial start triggers calibration and attempts to store it to LittleFS. Consecu
 
 ### CDC Command Protocol
 
-The secondary USB CDC interface accepts newline-terminated ASCII frames. Numeric fields are
-decimal. Requests use `@<command-id> [arguments]`; responses use
-`!<command-id> <status> [payload]`.
+The secondary USB CDC interface accepts newline-terminated ASCII commands. The protocol uses
+named commands and named runtime keys, with no numeric command, parameter, or status IDs.
 
-| Command ID | Request                        | Response payload                                           | Status                                        |
-| ---------- | ------------------------------ | ---------------------------------------------------------- | --------------------------------------------- |
-| `0`        | `@0` (handshake)               | Protocol version (`1`)                                     | `0` = success                                 |
-| `1`        | `@1` (get settings)            | Brightness, input glow (`0`/`1`)                           | `0` = success                                 |
-| `2`        | `@2 <parameter-id> <value>`    | Updated brightness and input glow                          | `0` = success                                 |
-| `16`       | `@16` (start calibration)      | State ID (`5` = collecting)                                | `0` = accepted; `4` = rejected unless running |
-| `17`       | `@17` (get calibration status) | State ID, load-state ID, collected samples, target samples | `0` = success                                 |
-| `18`       | `@18` (get calibration data)   | Three magnetic moments, six offsets (decimal floats)       | `0` = success                                 |
+| Request                                  | Response example                                                                                                                 |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `HELLO`                                  | `OK PROTOCOL_VERSION=1`                                                                                                          |
+| `GET_SETTINGS`                           | `OK LED_BRIGHTNESS=40 LED_USE_INPUT_GLOW_EFFECT=1 LED_MASTER_ENABLED=1 LED_STATUS_DIM_BRIGHTNESS=8 LED_RUNNING_COLOR=FFFFFF ...` |
+| `GET_PARAMETER LED_BRIGHTNESS`           | `OK LED_BRIGHTNESS=40`                                                                                                           |
+| `SET_PARAMETER LED_BRIGHTNESS=40`        | `OK LED_BRIGHTNESS=40`                                                                                                           |
+| `GET_PARAMETER LED_INPUT_GLOW_COLOR`     | `OK LED_INPUT_GLOW_COLOR=00FFFF`                                                                                                 |
+| `SET_PARAMETER LED_RUNNING_COLOR=FFFFFF` | `OK LED_RUNNING_COLOR=FFFFFF`                                                                                                    |
+| `GET_PARAMETER NORMALIZATION_X_MAX`      | `OK NORMALIZATION_X_MAX=1.700000`                                                                                                |
+| `SET_PARAMETER NORMALIZATION_X_MAX=2.75` | `OK NORMALIZATION_X_MAX=2.750000`                                                                                                |
+| `START_CALIBRATION`                      | `OK state=CALIBRATE_COLLECT` or `ERR REJECTED`                                                                                   |
+| `GET_CALIBRATION_STATUS`                 | `OK state=RUNNING load_state=FROM_FILE samples=0 target_samples=100`                                                             |
+| `GET_CALIBRATION_DATA`                   | Named `moment_1..3` and `offset_x/y/z/rx/ry/rz` key-value pairs                                                                  |
 
-Current parameter IDs are `1` for LED brightness and `2` for input glow. Status IDs are `1`
-malformed frame, `2` unknown command, `3` invalid argument, `4` rejected, and `5` unknown
-parameter. Calibration state IDs are `0` boot, `1` sensor check, `2` sensor error, `3` sensor
-reconnect, `4` load calibration, `5` collect samples, `6` compute calibration, `7` running,
-`8` running without calibration, and `9` sleep. Calibration load-state IDs are `0` defaults,
-`1` loaded, `2` failed, `3` saved, and `4` saved but persistence failed. Calibration data order
-is magnetic moments 0-2 followed by offsets 0-5. The host CLI keeps human-friendly commands and
-identifies the CDC interface with the versioned handshake before sending a request.
+Failures use `ERR <CODE> [key=value]`, e.g. `ERR UNKNOWN_KEY` or `ERR INVALID_VALUE
+LED_BRIGHTNESS=999`. Runtime types come from the key: booleans are canonical `0`/`1`, unsigned
+integers are decimal, floats use a locale-independent decimal point, and `RGB24` values use six
+hexadecimal digits `RRGGBB`. Each key is validated before application. Successful setting changes
+are synchronously persisted in the versioned, checksummed LittleFS record; `ERR APPLIED_NOT_SAVED`
+means the value changed in RAM but could not be persisted. `GET_SETTINGS` is a named snapshot, not
+a numeric legacy protocol. The CDC text format is independent of the binary LittleFS format.
+Glow brightness must satisfy `LED_INPUT_GLOW_MIN_BRIGHTNESS <= LED_BRIGHTNESS <= LED_INPUT_GLOW_MAX_BRIGHTNESS`; invalid changes are rejected without applying or saving them.
+
+`LED_MASTER_ENABLED` is also controlled by HID Output Report 4, using one byte with value `0` or
+`1`. CDC and HID update the same persisted runtime setting. When disabled, permanent running colors
+and input glow are suppressed; status indications and temporary animations use
+`LED_STATUS_DIM_BRIGHTNESS`.
 
 ### LED Color Codes
 
@@ -170,8 +179,9 @@ The filtering pipeline is applied in this order:
      required to reach normalized `+1` or `-1`. Translation limits are in mm;
      rotation limits are configured in degrees and converted to radians
      internally. Separate positive and negative limits allow asymmetric
-     behavior to be tuned, for example when pulling the knob up requires a
-     different effort than pushing it down.
+    behavior to be tuned, for example when pulling the knob up requires a
+    different effort than pushing it down. Translation keys `NORMALIZATION_X/Y/Z_MAX/MIN`
+    are live settings in the range `0.1..100.0` mm and are persisted in LittleFS.
 3. Separate translation and rotation deadzones remove small residual drift.
    - `DEADZONE_TRANSLATION_THRESHOLD`: removes small translation movement around
      zero.

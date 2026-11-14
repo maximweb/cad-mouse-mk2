@@ -1,5 +1,8 @@
 #include "hid_controller.h"
 
+#include "hid_led_master_report.h"
+#include "runtime_settings.h"
+
 namespace {
     const uint8_t hid_report_descriptor[] = {
       HID_USAGE_PAGE(HID_USAGE_PAGE_DESKTOP),             // USAGE_PAGE (Generic Desktop)
@@ -52,16 +55,12 @@ namespace {
 
     void set_report_callback(uint8_t report_id, hid_report_type_t report_type, uint8_t const* buffer, uint16_t bufsize)
     {
-        Serial.print("received host report id=");
-        Serial.print(report_id);
-        Serial.print(" type=");
-        Serial.print(report_type);
-        Serial.print(" bytes=");
-        for (uint16_t i = 0; i < bufsize; i++) {
-            Serial.print(buffer[i], HEX);
-            Serial.print(" ");
+        uint8_t enabled = 0;
+        if (!HIDLedMasterReport::parse(report_id, report_type == HID_REPORT_TYPE_OUTPUT, buffer, bufsize, enabled)) {
+            return;
         }
-        Serial.println();
+
+        RuntimeSettings::instance().setParameter(RuntimeSettingsParameter::Key::MASTER_ENABLED, enabled);
     }
 }
 

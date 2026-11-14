@@ -106,12 +106,14 @@ private:
     uint32_t m_fade_duration_ms{0};
     uint8_t m_fade_start_rgb[MAX_FADE_LEDS][3]{};
     uint8_t m_fade_target_rgb[MAX_FADE_LEDS][3]{};
+    bool m_running_output_suppressed{false};
 
     // General helper functions
     bool is_on();
     void hex_to_rgb(uint32_t hex_color, uint8_t& r, uint8_t& g, uint8_t& b);
     void start_fade(uint32_t target_color, uint8_t target_brightness, uint32_t duration_ms, bool turn_off_when_complete);
     void update_fade();
+    uint8_t effect_brightness(uint32_t color, bool animation_running = false) const;
 
     // Permanent animation state variables and functions
     PermanentState m_current_state;  // Store the current permanent state

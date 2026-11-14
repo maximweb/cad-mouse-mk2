@@ -1,6 +1,7 @@
 #include "config.h"
 
 #include "led_controller.h"
+#include "led_master_policy.h"
 #include "runtime_settings.h"
 
 #include <math.h>
@@ -62,6 +63,25 @@ namespace {
         // brightness behavior, while allowing a different value per LED.
         return static_cast<uint16_t>(channel) * (brightness + 1u) >> 8;
     }
+
+    bool is_running_color(uint32_t color)
+    {
+        return color == LED_RUNNING_COLOR || color == LED_RUNNING_WITHOUT_CALIBRATION_COLOR;
+    }
+
+    uint32_t resolve_running_color(uint32_t color, bool animation_running, const RuntimeSettings& settings)
+    {
+        if (animation_running) {
+            return color;
+        }
+        if (color == LED_RUNNING_COLOR) {
+            return settings.ledRunningColor();
+        }
+        if (color == LED_RUNNING_WITHOUT_CALIBRATION_COLOR) {
+            return settings.ledRunningWithoutCalibrationColor();
+        }
+        return color;
+    }
 }
 
 /*
@@ -118,6 +138,7 @@ void LEDController::off()
 
 void LEDController::fade_on(uint32_t hex_color, uint32_t duration_ms)
 {
+    const uint32_t resolved_color = resolve_running_color(hex_color, false, RuntimeSettings::instance());
     m_current_state.mode = Mode::SOLID;
     m_current_state.color = hex_color;
     m_current_state.step1_ms = 0;
@@ -131,7 +152,7 @@ void LEDController::fade_on(uint32_t hex_color, uint32_t duration_ms)
     if (!is_on()) {
         on();
     }
-    start_fade(hex_color, RuntimeSettings::instance().ledBrightness(), duration_ms, false);
+    start_fade(resolved_color, effect_brightness(hex_color), duration_ms, false);
 }
 
 void LEDController::fade_off(uint32_t duration_ms)
@@ -145,6 +166,12 @@ void LEDController::fade_off(uint32_t duration_ms)
 bool LEDController::is_fading() const
 {
     return m_fade_active;
+}
+
+uint8_t LEDController::effect_brightness(uint32_t color, bool animation_running) const
+{
+    const RuntimeSettings& settings = RuntimeSettings::instance();
+    return LedMasterPolicy::brightness(settings.ledMasterEnabled(), settings.ledBrightness(), settings.ledStatusDimBrightness(), is_running_color(color), animation_running);
 }
 
 void LEDController::start_fade(uint32_t target_color, uint8_t target_brightness, uint32_t duration_ms, bool turn_off_when_complete)
@@ -242,7 +269,7 @@ bool LEDController::queue_solid_animation(uint32_t hex_color, uint32_t step1_ms)
 
 void LEDController::update_solid()
 {
-    m_leds.setBrightness(RuntimeSettings::instance().ledBrightness());
+    m_leds.setBrightness(effect_brightness(m_current_state.color, m_animation_running));
 
     if (m_animation_running) {
         const uint32_t now = millis();
@@ -259,7 +286,8 @@ void LEDController::update_solid()
     }
 
     uint8_t r, g, b;
-    hex_to_rgb(m_current_state.color, r, g, b);
+    const uint32_t color = resolve_running_color(m_current_state.color, m_animation_running, RuntimeSettings::instance());
+    hex_to_rgb(color, r, g, b);
 
     // Fill all LEDs with the specified color
     for (uint8_t i = 0; i < m_leds.numPixels(); ++i) {
@@ -280,10 +308,11 @@ void LEDController::update_input(float input_x, float input_y, float input_z, fl
 
     const float magnitude = clamp_unit(sqrtf(input_x * input_x + input_y * input_y));
 
+    const RuntimeSettings& settings = RuntimeSettings::instance();
     uint8_t running_r, running_g, running_b;
     uint8_t input_r, input_g, input_b;
-    hex_to_rgb(LED_RUNNING_COLOR, running_r, running_g, running_b);
-    hex_to_rgb(LED_INPUT_GLOW_COLOR, input_r, input_g, input_b);
+    hex_to_rgb(settings.ledRunningColor(), running_r, running_g, running_b);
+    hex_to_rgb(settings.ledInputGlowColor(), input_r, input_g, input_b);
 
     // Per-pixel brightness is encoded into the RGB channels so LEDs can have
     // different brightness levels. Global brightness must therefore be 255.
@@ -310,8 +339,10 @@ void LEDController::update_input(float input_x, float input_y, float input_z, fl
     // Vertical (Z-axis) input evenly scales brightness across every LED:
     // pulling the knob up brightens the whole ring (up to 2x), pressing it
     // down dims it to the configured minimum, independent of the X/Y glow above.
-    const uint8_t base_brightness = RuntimeSettings::instance().ledBrightness();
-    const float min_brightness_scale = base_brightness == 0 ? 0.0f : static_cast<float>(LED_INPUT_GLOW_MIN_BRIGHTNESS) / base_brightness;
+    const uint8_t base_brightness = settings.ledBrightness();
+    const uint8_t min_glow_brightness = settings.ledInputGlowMinBrightness();
+    const uint8_t max_glow_brightness = settings.ledInputGlowMaxBrightness();
+    const float min_brightness_scale = base_brightness == 0 ? 0.0f : static_cast<float>(min_glow_brightness) / base_brightness;
     const float z_brightness_scale = input_z < 0.0f ? 1.0f + clamp_signed_unit(input_z) * (1.0f - min_brightness_scale) : 1.0f + clamp_signed_unit(input_z);
 
     // Rotational (RZ-axis) input progressively lights a 4-LED arc on one side
@@ -347,9 +378,9 @@ void LEDController::update_input(float input_x, float input_y, float input_z, fl
             }
         }
 
-        uint8_t brightness = lerp_channel(base_brightness, LED_INPUT_GLOW_MAX_BRIGHTNESS, influence);
+        uint8_t brightness = lerp_channel(base_brightness, max_glow_brightness, influence);
         const float z_scaled_brightness = brightness * z_brightness_scale;
-        brightness = static_cast<uint8_t>(z_scaled_brightness > (float) LED_INPUT_GLOW_MAX_BRIGHTNESS ? (float) LED_INPUT_GLOW_MAX_BRIGHTNESS : (z_scaled_brightness < (float) LED_INPUT_GLOW_MIN_BRIGHTNESS ? (float) LED_INPUT_GLOW_MIN_BRIGHTNESS : z_scaled_brightness));
+        brightness = static_cast<uint8_t>(z_scaled_brightness > static_cast<float>(max_glow_brightness) ? static_cast<float>(max_glow_brightness) : (z_scaled_brightness < static_cast<float>(min_glow_brightness) ? static_cast<float>(min_glow_brightness) : z_scaled_brightness));
 
         // Z-axis input additionally skews color toward the glow color, on top
         // of whatever the X/Y/RZ effects already contribute.
@@ -400,7 +431,7 @@ void LEDController::set_blinking(uint32_t hex_color, uint32_t on_duration_ms, ui
 
 void LEDController::update_blinking()
 {
-    m_leds.setBrightness(RuntimeSettings::instance().ledBrightness());
+    m_leds.setBrightness(effect_brightness(m_current_state.color, m_animation_running));
 
     uint32_t now = millis();
     if (now - m_last_update_time_ms >= (m_current_state.mode_state ? m_current_state.step1_ms : m_current_state.step2_ms)) {
@@ -492,7 +523,7 @@ bool LEDController::queue_pulse_animation(uint32_t hex_color, uint32_t pulse_dur
 
 void LEDController::update_pulse()
 {
-    m_leds.setBrightness(RuntimeSettings::instance().ledBrightness());
+    m_leds.setBrightness(effect_brightness(m_current_state.color, m_animation_running));
 
     uint32_t now = millis();
     if (now - m_last_update_time_ms >= m_current_state.step2_ms) {
@@ -601,7 +632,7 @@ bool LEDController::queue_spinner_animation(uint32_t hex_color, uint32_t spin_sp
 
 void LEDController::update_spinner()
 {
-    m_leds.setBrightness(RuntimeSettings::instance().ledBrightness());
+    m_leds.setBrightness(effect_brightness(m_current_state.color, m_animation_running));
 
     uint32_t now = millis();
     if (now - m_last_update_time_ms >= m_current_state.step1_ms) {
@@ -777,15 +808,37 @@ bool LEDController::queue_blinking_animation(uint32_t hex_color, uint32_t on_dur
 
 void LEDController::update(float input_x, float input_y, float input_z, float input_rx, float input_ry, float input_rz)
 {
+    const RuntimeSettings& settings = RuntimeSettings::instance();
     if (m_fade_active) {
-        update_fade();
-        return;
+        if (!settings.ledMasterEnabled() && !m_animation_running && is_running_color(m_current_state.color)) {
+            m_fade_active = false;
+        }
+        else {
+            update_fade();
+            return;
+        }
     }
 
     // Save some cycles if off
     if (!is_on()) {
+        m_running_output_suppressed = false;
         return;
     }
+
+    const bool animation_active_or_pending = m_animation_running || m_queue_size > 0;
+    const bool suppress_running_output = LedMasterPolicy::suppressRunning(settings.ledMasterEnabled(), animation_active_or_pending, is_running_color(m_current_state.color));
+    if (suppress_running_output) {
+        if (!m_running_output_suppressed) {
+            m_leds.setBrightness(255);
+            for (uint8_t i = 0; i < m_leds.numPixels(); ++i) {
+                m_leds.setPixelColor(i, 0);
+            }
+            m_leds.show();
+            m_running_output_suppressed = true;
+        }
+        return;
+    }
+    m_running_output_suppressed = false;
 
     // Handle animation queue start
     if (!m_animation_running && m_queue_size > 0) {
@@ -796,7 +849,7 @@ void LEDController::update(float input_x, float input_y, float input_z, float in
         }
     }
 
-    if (RuntimeSettings::instance().inputGlowEnabled() && !m_animation_running && m_current_state.mode == Mode::SOLID && m_current_state.color == LED_RUNNING_COLOR) {
+    if (settings.ledMasterEnabled() && settings.inputGlowEnabled() && !m_animation_running && m_current_state.mode == Mode::SOLID && m_current_state.color == LED_RUNNING_COLOR) {
         // A rightward translation (+X) and a rightward tilt (+RY) point to the
         // same LEDs. Likewise, a forward/up-ring tilt is represented by -RX.
         update_input(input_x + input_ry, input_y - input_rx, input_z, input_rz);
