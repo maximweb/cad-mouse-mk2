@@ -1,6 +1,7 @@
 #include "calibration.h"
 
 #include "dipole_model.h"
+#include "filesystem_manager.h"
 #include <LittleFS.h>
 
 #if DEBUG_CALIBRATION_SERIAL
@@ -413,27 +414,13 @@ bool Calibration::compute_calibration(float magnetic_moments[3], float offsets[6
     return true; // Indicate that calibration was successful
 }
 
-bool Calibration::initialize_filesystem()
-{
-    if (!LittleFS.begin()) {
-        Serial.println("Failed to mount LittleFS, attempting to format...");
-        if (LittleFS.format()) {
-            CAL_LOG_PRINTLN("LittleFS formatted successfully.");
-        }
-        else {
-            Serial.println("Failed to format LittleFS.");
-            return false;
-        }
-        if (!LittleFS.begin()) {
-            Serial.println("Failed to mount LittleFS after formatting");
-            return false;
-        }
-    }
-    return true;
-}
-
 bool Calibration::save_calibration_data(const CalibrationData& data)
 {
+    if (!FilesystemManager::isReady()) {
+        Serial.println("Cannot save calibration data: LittleFS is not mounted.");
+        return false;
+    }
+
     File file = LittleFS.open("/calibration.bin", "w");
     if (!file) {
         Serial.println("Failed to open calibration data file for writing");
@@ -455,6 +442,11 @@ bool Calibration::save_calibration_data(const CalibrationData& data)
 
 bool Calibration::load_calibration_data(CalibrationData& data)
 {
+    if (!FilesystemManager::isReady()) {
+        Serial.println("Cannot load calibration data: LittleFS is not mounted.");
+        return false;
+    }
+
     File file = LittleFS.open("/calibration.bin", "r");
     if (!file) {
         Serial.println("Failed to open calibration data file for reading");
@@ -474,6 +466,11 @@ bool Calibration::load_calibration_data(CalibrationData& data)
 
 bool Calibration::delete_calibration_data()
 {
+    if (!FilesystemManager::isReady()) {
+        Serial.println("Cannot delete calibration data: LittleFS is not mounted.");
+        return false;
+    }
+
     if (LittleFS.exists("/calibration.bin")) {
         if (!LittleFS.remove("/calibration.bin")) {
             Serial.println("Failed to delete calibration data file");

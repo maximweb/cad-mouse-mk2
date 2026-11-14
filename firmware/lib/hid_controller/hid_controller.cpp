@@ -50,7 +50,6 @@ namespace {
       HID_COLLECTION_END, // END_COLLECTION
     };
 
-    // MVP test: log whatever the host sends via SET_REPORT (see LED_FEEDBACK_HID_PLAN.md)
     void set_report_callback(uint8_t report_id, hid_report_type_t report_type, uint8_t const* buffer, uint16_t bufsize)
     {
         Serial.print("received host report id=");
@@ -78,7 +77,9 @@ bool HIDController::begin()
     m_hid.setReportDescriptor(hid_report_descriptor, sizeof(hid_report_descriptor));
     m_hid.setPollInterval(1); // Force 1000Hz polling to catch data changes ranging from 2ms (RP2350) to 6ms (RP2040)
     m_hid.setReportCallback(nullptr, set_report_callback);
-    m_hid.begin();
+    if (!m_hid.begin()) {
+        return false;
+    }
 
     // If already enumerated, additional class driverr begin() e.g msc, hid, midi won't take effect until re-enumeration
     if (TinyUSBDevice.mounted()) {

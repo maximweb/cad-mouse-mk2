@@ -34,7 +34,6 @@ namespace Calibration {
 
     bool compute_calibration(float magnetic_moments[3], float offsets[6], DipoleModel& dipoleModel);
 
-    bool initialize_filesystem();
     bool save_calibration_data(const CalibrationData& data);
     bool load_calibration_data(CalibrationData& data);
     bool delete_calibration_data();

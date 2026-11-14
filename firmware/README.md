@@ -72,7 +72,38 @@ Calibration is done in firmware by
 - fitting tiny x,y,z,rx,ry,rz offsets due to slight assembly inacuracies also using the dipole physics engine
 - persisting the calibration results to file with LittleFS
 
+Runtime settings are stored separately from calibration data in the same LittleFS partition.
+The firmware mounts LittleFS without automatic formatting. If mounting fails, calibration
+cannot be loaded or saved, and runtime settings use `config.h` defaults without persistence.
+For a new or intentionally erased partition, initialize it explicitly with
+`FilesystemManager::format()`; this erases all files in the LittleFS partition. Normal startup
+never formats the filesystem. The partition size is configured in `platformio.ini`.
+
 Initial start triggers calibration and attempts to store it to LittleFS. Consecutive calibrations can be manually triggered by long press of both buttons simultaneously.
+
+### CDC Command Protocol
+
+The secondary USB CDC interface accepts newline-terminated ASCII frames. Numeric fields are
+decimal. Requests use `@<command-id> [arguments]`; responses use
+`!<command-id> <status> [payload]`.
+
+| Command ID | Request                        | Response payload                                           | Status                                        |
+| ---------- | ------------------------------ | ---------------------------------------------------------- | --------------------------------------------- |
+| `0`        | `@0` (handshake)               | Protocol version (`1`)                                     | `0` = success                                 |
+| `1`        | `@1` (get settings)            | Brightness, input glow (`0`/`1`)                           | `0` = success                                 |
+| `2`        | `@2 <parameter-id> <value>`    | Updated brightness and input glow                          | `0` = success                                 |
+| `16`       | `@16` (start calibration)      | State ID (`5` = collecting)                                | `0` = accepted; `4` = rejected unless running |
+| `17`       | `@17` (get calibration status) | State ID, load-state ID, collected samples, target samples | `0` = success                                 |
+| `18`       | `@18` (get calibration data)   | Three magnetic moments, six offsets (decimal floats)       | `0` = success                                 |
+
+Current parameter IDs are `1` for LED brightness and `2` for input glow. Status IDs are `1`
+malformed frame, `2` unknown command, `3` invalid argument, `4` rejected, and `5` unknown
+parameter. Calibration state IDs are `0` boot, `1` sensor check, `2` sensor error, `3` sensor
+reconnect, `4` load calibration, `5` collect samples, `6` compute calibration, `7` running,
+`8` running without calibration, and `9` sleep. Calibration load-state IDs are `0` defaults,
+`1` loaded, `2` failed, `3` saved, and `4` saved but persistence failed. Calibration data order
+is magnetic moments 0-2 followed by offsets 0-5. The host CLI keeps human-friendly commands and
+identifies the CDC interface with the versioned handshake before sending a request.
 
 ### LED Color Codes
 
@@ -112,8 +143,7 @@ unique for different events that use the same color.
 | `LED_SUCCESS_COLOR`             | `0x00FF00` | Green   |      2 | Fresh calibration succeeded and was saved                      |
 
 The blink code is unique for every event within a color. Filesystem and
-calibration-file failures intentionally use the same Magenta family because
-the filesystem is currently used exclusively for calibration persistence.
+calibration-file failures intentionally use the same Magenta family.
 `LED_CALIBRATION_SUCCESS_COLOR` and `LED_INPUT_GLOW_COLOR` also share
 `0x00FFFF`, but one is a queued event and the other is a permanent dynamic
 effect.

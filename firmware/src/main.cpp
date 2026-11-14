@@ -7,12 +7,15 @@
 #include "core_mailbox.h"
 #include "dipole_model.h"
 #include "extended_kalman_filter.h"
+#include "filesystem_manager.h"
 #include "hall_controller.h"
 #include "hid_controller.h"
 #include "led_controller.h"
 #include "normalization.h"
 #include "performance_profiler.h"
 #include "power_manager.h"
+#include "runtime_settings.h"
+#include "serial_command_controller.h"
 #include "sleep_controller.h"
 #include "state_machine.h"
 
@@ -69,6 +72,7 @@ ExtendedKalmanFilter ekf = ExtendedKalmanFilter();
 ButtonController buttonController = ButtonController(PIN_LEFT_BTN, PIN_RIGHT_BTN);
 StateMachine stateMachine = StateMachine(ledController, dipoleModel);
 HIDController hidController = HIDController();
+SerialCommandController serialCommandController = SerialCommandController(stateMachine, dipoleModel);
 SleepController sleepController = SleepController();
 
 float latest_estimated_state[12] = {0.0f};
@@ -145,8 +149,19 @@ void setup()
 
     Serial.begin(115200);
 
+    const bool filesystem_ready = FilesystemManager::begin();
+    if (filesystem_ready) {
+        if (!RuntimeSettings::instance().begin()) {
+            Serial.println("Runtime settings initialization failed; using config.h defaults.");
+        }
+    }
+    else {
+        Serial.println("LittleFS unavailable; calibration and runtime settings will not persist.");
+    }
+
     // Initialize HID controller for USB communication
     hidController.begin();
+    serialCommandController.begin();
 
     // Initialize the hall sensor controller
     hallController.begin();
@@ -160,14 +175,15 @@ void setup()
     // Initialize the state machine
     stateMachine.enter_BOOT();
 
-    // Initialize filesystem and load calibration data if available
-    if (!Calibration::initialize_filesystem()) {
+    if (!filesystem_ready) {
         ledController.queue_blinking_animation(LED_CALIBRATION_FAILURE_COLOR, 200, 200, 1); // blink MAGENTA one time to indicate filesystem initialization failure
     }
 }
 
 void loop()
 {
+    serialCommandController.task();
+
     const uint32_t now = millis();
     float rawSensorData[9];
     uint8_t sensor_status;
@@ -358,6 +374,8 @@ void loop()
     // Safe to access latest_estimated_state here for any other processing or output
     // For example, you could use it to update a display, send over serial, etc
 
+    RuntimeSettings::instance().task();
+
     // Updates
     buttonController.update(); // Do first, so we can react to button presses immediately
 
@@ -396,7 +414,8 @@ void loop()
     if (send_hid_report) {
         // New data from Core 1 or a button has changed
         hidController.sendReport(latest_estimated_state, buttons, false);
-    } else {
+    }
+    else {
         // Data has not changed; just run the HID task
         hidController.task();
     }
