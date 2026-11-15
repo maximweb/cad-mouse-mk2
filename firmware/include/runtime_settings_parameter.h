@@ -21,6 +21,19 @@ namespace RuntimeSettingsParameter {
         TRANSLATION_Y_MIN,
         TRANSLATION_Z_MAX,
         TRANSLATION_Z_MIN,
+        ROTATION_X_MAX,
+        ROTATION_X_MIN,
+        ROTATION_Y_MAX,
+        ROTATION_Y_MIN,
+        ROTATION_Z_MAX,
+        ROTATION_Z_MIN,
+        TRANSLATION_DEADZONE,
+        ROTATION_DEADZONE,
+        ISOLATION_CURVE_POWER,
+        EKF_PROCESS_NOISE,
+        EKF_SENSOR_NOISE,
+        INACTIVITY_TIMEOUT_MS,
+        AXIS_OUTPUT_LIMIT,
     };
 
     enum class Type : uint8_t {
@@ -28,6 +41,8 @@ namespace RuntimeSettingsParameter {
         UINT8,
         RGB24,
         FLOAT32,
+        UINT32,
+        UINT16,
     };
 
     struct Value {
@@ -76,6 +91,32 @@ namespace RuntimeSettingsParameter {
                 return "NORMALIZATION_Z_MAX";
             case Key::TRANSLATION_Z_MIN:
                 return "NORMALIZATION_Z_MIN";
+            case Key::ROTATION_X_MAX:
+                return "NORMALIZATION_RX_MAX";
+            case Key::ROTATION_X_MIN:
+                return "NORMALIZATION_RX_MIN";
+            case Key::ROTATION_Y_MAX:
+                return "NORMALIZATION_RY_MAX";
+            case Key::ROTATION_Y_MIN:
+                return "NORMALIZATION_RY_MIN";
+            case Key::ROTATION_Z_MAX:
+                return "NORMALIZATION_RZ_MAX";
+            case Key::ROTATION_Z_MIN:
+                return "NORMALIZATION_RZ_MIN";
+            case Key::TRANSLATION_DEADZONE:
+                return "DEADZONE_TRANSLATION_THRESHOLD";
+            case Key::ROTATION_DEADZONE:
+                return "DEADZONE_ROTATION_THRESHOLD";
+            case Key::ISOLATION_CURVE_POWER:
+                return "ISOLATION_POWER";
+            case Key::EKF_PROCESS_NOISE:
+                return "EKF_PROCESS_NOISE_STD";
+            case Key::EKF_SENSOR_NOISE:
+                return "EKF_SENSOR_NOISE_STD";
+            case Key::INACTIVITY_TIMEOUT_MS:
+                return "RUNNING_STATE_INACTIVITY_TIMEOUT_MS";
+            case Key::AXIS_OUTPUT_LIMIT:
+                return "AXIS_LIMIT";
         }
         return "";
     }
@@ -101,7 +142,22 @@ namespace RuntimeSettingsParameter {
             case Key::TRANSLATION_Y_MIN:
             case Key::TRANSLATION_Z_MAX:
             case Key::TRANSLATION_Z_MIN:
+            case Key::ROTATION_X_MAX:
+            case Key::ROTATION_X_MIN:
+            case Key::ROTATION_Y_MAX:
+            case Key::ROTATION_Y_MIN:
+            case Key::ROTATION_Z_MAX:
+            case Key::ROTATION_Z_MIN:
+            case Key::TRANSLATION_DEADZONE:
+            case Key::ROTATION_DEADZONE:
+            case Key::ISOLATION_CURVE_POWER:
+            case Key::EKF_PROCESS_NOISE:
+            case Key::EKF_SENSOR_NOISE:
                 return Type::FLOAT32;
+            case Key::INACTIVITY_TIMEOUT_MS:
+                return Type::UINT32;
+            case Key::AXIS_OUTPUT_LIMIT:
+                return Type::UINT16;
         }
         return Type::UINT8;
     }
@@ -116,9 +172,49 @@ namespace RuntimeSettingsParameter {
         return value >= 0.1f && value <= 100.0f;
     }
 
+    inline bool isValidFloatParameter(Key key, float value)
+    {
+        switch (key) {
+            case Key::TRANSLATION_X_MAX:
+            case Key::TRANSLATION_X_MIN:
+            case Key::TRANSLATION_Y_MAX:
+            case Key::TRANSLATION_Y_MIN:
+            case Key::TRANSLATION_Z_MAX:
+            case Key::TRANSLATION_Z_MIN:
+                return isValidTranslationNormalization(value);
+            case Key::ROTATION_X_MAX:
+            case Key::ROTATION_X_MIN:
+            case Key::ROTATION_Y_MAX:
+            case Key::ROTATION_Y_MIN:
+            case Key::ROTATION_Z_MAX:
+            case Key::ROTATION_Z_MIN:
+                return value >= 0.1f && value <= 180.0f;
+            case Key::TRANSLATION_DEADZONE:
+            case Key::ROTATION_DEADZONE:
+                return value >= 0.0f && value <= 0.95f;
+            case Key::ISOLATION_CURVE_POWER:
+                return value == 0.5f || value == 1.0f || value == 2.0f || value == 3.0f;
+            case Key::EKF_PROCESS_NOISE:
+            case Key::EKF_SENSOR_NOISE:
+                return value > 0.0f && value <= 100.0f;
+            default:
+                return false;
+        }
+    }
+
+    inline bool isValidUint32Parameter(Key key, uint32_t value)
+    {
+        return key == Key::INACTIVITY_TIMEOUT_MS && value <= 3600000u;
+    }
+
+    inline bool isValidUint16Parameter(Key key, uint16_t value)
+    {
+        return key == Key::AXIS_OUTPUT_LIMIT && value >= 1 && value <= 350;
+    }
+
     inline bool parseKey(const char* text, size_t length, Key& key)
     {
-        for (uint8_t candidate = 0; candidate <= static_cast<uint8_t>(Key::TRANSLATION_Z_MIN); ++candidate) {
+        for (uint8_t candidate = 0; candidate <= static_cast<uint8_t>(Key::AXIS_OUTPUT_LIMIT); ++candidate) {
             const Key current = static_cast<Key>(candidate);
             const char* current_name = name(current);
             if (strlen(current_name) == length && memcmp(text, current_name, length) == 0) {
@@ -151,6 +247,38 @@ namespace RuntimeSettingsParameter {
         return true;
     }
 
+    inline bool parseU32(const char* text, uint32_t& value)
+    {
+        if (text == nullptr || *text == '\0') {
+            return false;
+        }
+
+        uint32_t parsed = 0;
+        for (const char* current = text; *current != '\0'; ++current) {
+            if (*current < '0' || *current > '9') {
+                return false;
+            }
+            const uint8_t digit = static_cast<uint8_t>(*current - '0');
+            if (parsed > (UINT32_MAX - digit) / 10u) {
+                return false;
+            }
+            parsed = parsed * 10u + digit;
+        }
+
+        value = parsed;
+        return true;
+    }
+
+    inline bool parseU16(const char* text, uint16_t& value)
+    {
+        uint32_t parsed = 0;
+        if (!parseU32(text, parsed) || parsed > UINT16_MAX) {
+            return false;
+        }
+        value = static_cast<uint16_t>(parsed);
+        return true;
+    }
+
     inline bool parseRgb24(const char* text, uint32_t& value)
     {
         if (text == nullptr || strlen(text) != 6) {
@@ -180,7 +308,7 @@ namespace RuntimeSettingsParameter {
         return true;
     }
 
-    inline bool parseTranslationNormalization(const char* text, float& value)
+    inline bool parseFloatParameter(Key key, const char* text, float& value)
     {
         if (text == nullptr || *text == '\0') {
             return false;
@@ -203,9 +331,9 @@ namespace RuntimeSettingsParameter {
             return false;
         }
 
-        float parsed = 0.0f;
+        double parsed = 0.0;
         bool fractional = false;
-        float decimal_scale = 0.1f;
+        double decimal_scale = 0.1;
         for (const char* current = text; *current != '\0'; ++current) {
             if (*current == '.') {
                 fractional = true;
@@ -215,19 +343,20 @@ namespace RuntimeSettingsParameter {
             const uint8_t digit = static_cast<uint8_t>(*current - '0');
             if (fractional) {
                 parsed += digit * decimal_scale;
-                decimal_scale *= 0.1f;
+                decimal_scale *= 0.1;
             }
             else {
-                parsed = parsed * 10.0f + digit;
-                if (parsed > 100.0f) {
+                parsed = parsed * 10.0 + digit;
+                if (parsed > 360.0) {
                     return false;
                 }
             }
         }
-        if (!isValidTranslationNormalization(parsed)) {
+        const float parsed_float = static_cast<float>(parsed);
+        if (!isValidFloatParameter(key, parsed_float)) {
             return false;
         }
-        value = parsed;
+        value = parsed_float;
         return true;
     }
 
@@ -265,6 +394,18 @@ namespace RuntimeSettingsParameter {
             }
             parsed_value = parsed_u8;
         }
+        else if (type(key) == Type::UINT32) {
+            if (!parseU32(value_text, parsed_value) || !isValidUint32Parameter(key, parsed_value)) {
+                return ParseResult::INVALID_VALUE;
+            }
+        }
+        else if (type(key) == Type::UINT16) {
+            uint16_t parsed_u16 = 0;
+            if (!parseU16(value_text, parsed_u16) || !isValidUint16Parameter(key, parsed_u16)) {
+                return ParseResult::INVALID_VALUE;
+            }
+            parsed_value = parsed_u16;
+        }
         else if (type(key) == Type::RGB24) {
             if (!parseRgb24(value_text, parsed_value)) {
                 return ParseResult::INVALID_VALUE;
@@ -272,7 +413,7 @@ namespace RuntimeSettingsParameter {
         }
         else {
             float parsed_float = 0.0f;
-            if (!parseTranslationNormalization(value_text, parsed_float)) {
+            if (!parseFloatParameter(key, value_text, parsed_float)) {
                 return ParseResult::INVALID_VALUE;
             }
             memcpy(&parsed_value, &parsed_float, sizeof(parsed_value));

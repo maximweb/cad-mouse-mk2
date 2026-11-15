@@ -4,6 +4,7 @@
 #include <Arduino.h>
 
 #include "runtime_settings_parameter.h"
+#include "system_maintenance.h"
 
 class DipoleModel;
 class StateMachine;
@@ -33,4 +34,5 @@ private:
     void startCalibration();
     void sendCalibrationStatus();
     void sendCalibrationData();
+    void sendMaintenanceOutcome(const char* action, const SystemMaintenance::Outcome& outcome);
 };

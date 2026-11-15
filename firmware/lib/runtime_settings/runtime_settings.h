@@ -23,6 +23,19 @@ public:
         float normalization_y_min{NORMALIZATION_Y_MIN};
         float normalization_z_max{NORMALIZATION_Z_MAX};
         float normalization_z_min{NORMALIZATION_Z_MIN};
+        float normalization_rx_max{NORMALIZATION_RX_MAX};
+        float normalization_rx_min{NORMALIZATION_RX_MIN};
+        float normalization_ry_max{NORMALIZATION_RY_MAX};
+        float normalization_ry_min{NORMALIZATION_RY_MIN};
+        float normalization_rz_max{NORMALIZATION_RZ_MAX};
+        float normalization_rz_min{NORMALIZATION_RZ_MIN};
+        float deadzone_translation_threshold{DEADZONE_TRANSLATION_THRESHOLD};
+        float deadzone_rotation_threshold{DEADZONE_ROTATION_THRESHOLD};
+        float isolation_power{ISOLATION_POWER};
+        float ekf_process_noise_std{EKF_PROCESS_NOISE_STD};
+        float ekf_sensor_noise_std{EKF_SENSOR_NOISE_STD};
+        uint32_t running_state_inactivity_timeout_ms{RUNNING_STATE_INACTIVITY_TIMEOUT_MS};
+        uint16_t axis_limit{AXIS_LIMIT};
     };
 
     enum class SetResult {
@@ -38,6 +51,8 @@ public:
     void task();
 
     RuntimeConfig snapshot() const;
+    bool resetToDefaults();
+    bool saveSnapshot(const RuntimeConfig& config);
     uint8_t ledBrightness() const;
     bool inputGlowEnabled() const;
     bool ledMasterEnabled() const;

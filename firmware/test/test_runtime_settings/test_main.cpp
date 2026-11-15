@@ -87,6 +87,19 @@ namespace {
         TEST_ASSERT_FLOAT_WITHIN(0.0001f, NORMALIZATION_Y_MIN, settings.snapshot().normalization_y_min);
         TEST_ASSERT_FLOAT_WITHIN(0.0001f, NORMALIZATION_Z_MAX, settings.snapshot().normalization_z_max);
         TEST_ASSERT_FLOAT_WITHIN(0.0001f, NORMALIZATION_Z_MIN, settings.snapshot().normalization_z_min);
+        TEST_ASSERT_FLOAT_WITHIN(0.0001f, NORMALIZATION_RX_MAX, settings.snapshot().normalization_rx_max);
+        TEST_ASSERT_FLOAT_WITHIN(0.0001f, NORMALIZATION_RX_MIN, settings.snapshot().normalization_rx_min);
+        TEST_ASSERT_FLOAT_WITHIN(0.0001f, NORMALIZATION_RY_MAX, settings.snapshot().normalization_ry_max);
+        TEST_ASSERT_FLOAT_WITHIN(0.0001f, NORMALIZATION_RY_MIN, settings.snapshot().normalization_ry_min);
+        TEST_ASSERT_FLOAT_WITHIN(0.0001f, NORMALIZATION_RZ_MAX, settings.snapshot().normalization_rz_max);
+        TEST_ASSERT_FLOAT_WITHIN(0.0001f, NORMALIZATION_RZ_MIN, settings.snapshot().normalization_rz_min);
+        TEST_ASSERT_FLOAT_WITHIN(0.0001f, DEADZONE_TRANSLATION_THRESHOLD, settings.snapshot().deadzone_translation_threshold);
+        TEST_ASSERT_FLOAT_WITHIN(0.0001f, DEADZONE_ROTATION_THRESHOLD, settings.snapshot().deadzone_rotation_threshold);
+        TEST_ASSERT_FLOAT_WITHIN(0.0001f, ISOLATION_POWER, settings.snapshot().isolation_power);
+        TEST_ASSERT_FLOAT_WITHIN(0.0001f, EKF_PROCESS_NOISE_STD, settings.snapshot().ekf_process_noise_std);
+        TEST_ASSERT_FLOAT_WITHIN(0.0001f, EKF_SENSOR_NOISE_STD, settings.snapshot().ekf_sensor_noise_std);
+        TEST_ASSERT_EQUAL_UINT32(RUNNING_STATE_INACTIVITY_TIMEOUT_MS, settings.snapshot().running_state_inactivity_timeout_ms);
+        TEST_ASSERT_EQUAL_UINT16(AXIS_LIMIT, settings.snapshot().axis_limit);
     }
 
     void test_unknown_version_uses_defaults_and_preserves_file()
@@ -251,6 +264,112 @@ namespace {
         TEST_ASSERT_EQUAL_INT(static_cast<int>(RuntimeSettingsRecord::DecodeResult::VALID), static_cast<int>(RuntimeSettingsRecord::decode(after, after_length, values)));
         TEST_ASSERT_FLOAT_WITHIN(0.0001f, new_value, values.normalization_x_max);
     }
+
+    void test_motion_settings_set_persists_and_invalid_value_is_atomic()
+    {
+        TEST_ASSERT_TRUE(FilesystemManager::begin());
+
+        uint8_t before[MAX_RECORD_SIZE]{};
+        size_t before_length = 0;
+        TEST_ASSERT_TRUE(make_valid_record(before, &before_length));
+
+        RuntimeSettings& settings = RuntimeSettings::instance();
+        uint32_t invalid_value = 0;
+        const float invalid_deadzone = 1.0f;
+        memcpy(&invalid_value, &invalid_deadzone, sizeof(invalid_value));
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(RuntimeSettings::SetResult::INVALID_VALUE), static_cast<int>(settings.setParameter(RuntimeSettingsParameter::Key::TRANSLATION_DEADZONE, invalid_value)));
+        TEST_ASSERT_FLOAT_WITHIN(0.0001f, DEADZONE_TRANSLATION_THRESHOLD, settings.snapshot().deadzone_translation_threshold);
+        TEST_ASSERT_TRUE(record_matches(before, before_length));
+
+        const RuntimeSettingsParameter::Key keys[] = {
+          RuntimeSettingsParameter::Key::ROTATION_X_MAX,
+          RuntimeSettingsParameter::Key::TRANSLATION_DEADZONE,
+          RuntimeSettingsParameter::Key::ISOLATION_CURVE_POWER,
+          RuntimeSettingsParameter::Key::EKF_PROCESS_NOISE,
+          RuntimeSettingsParameter::Key::EKF_SENSOR_NOISE,
+        };
+        const float new_values[] = {7.5f, 0.1f, 2.0f, 2.0f, 6.0f};
+        for (size_t index = 0; index < sizeof(keys) / sizeof(keys[0]); ++index) {
+            uint32_t encoded_value = 0;
+            memcpy(&encoded_value, &new_values[index], sizeof(encoded_value));
+            TEST_ASSERT_EQUAL_INT(static_cast<int>(RuntimeSettings::SetResult::APPLIED), static_cast<int>(settings.setParameter(keys[index], encoded_value)));
+        }
+
+        RuntimeSettingsRecord::Values values{};
+        uint8_t after[MAX_RECORD_SIZE]{};
+        size_t after_length = 0;
+        TEST_ASSERT_TRUE(read_record(after, sizeof(after), &after_length));
+        TEST_ASSERT_EQUAL_UINT(RuntimeSettingsRecord::FILE_SIZE, after_length);
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(RuntimeSettingsRecord::DecodeResult::VALID), static_cast<int>(RuntimeSettingsRecord::decode(after, after_length, values)));
+        TEST_ASSERT_FLOAT_WITHIN(0.0001f, 7.5f, values.normalization_rx_max);
+        TEST_ASSERT_FLOAT_WITHIN(0.0001f, 0.1f, values.deadzone_translation_threshold);
+        TEST_ASSERT_FLOAT_WITHIN(0.0001f, 2.0f, values.isolation_power);
+        TEST_ASSERT_FLOAT_WITHIN(0.0001f, 2.0f, values.ekf_process_noise_std);
+        TEST_ASSERT_FLOAT_WITHIN(0.0001f, 6.0f, values.ekf_sensor_noise_std);
+    }
+
+    void test_inactivity_timeout_set_persists_and_invalid_value_is_atomic()
+    {
+        TEST_ASSERT_TRUE(FilesystemManager::begin());
+
+        uint8_t before[MAX_RECORD_SIZE]{};
+        size_t before_length = 0;
+        TEST_ASSERT_TRUE(make_valid_record(before, &before_length));
+
+        RuntimeSettings& settings = RuntimeSettings::instance();
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(RuntimeSettings::SetResult::APPLIED), static_cast<int>(settings.setParameter(RuntimeSettingsParameter::Key::INACTIVITY_TIMEOUT_MS, 0)));
+        TEST_ASSERT_EQUAL_UINT32(0, settings.snapshot().running_state_inactivity_timeout_ms);
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(RuntimeSettings::SetResult::INVALID_VALUE), static_cast<int>(settings.setParameter(RuntimeSettingsParameter::Key::INACTIVITY_TIMEOUT_MS, 3600001)));
+        TEST_ASSERT_EQUAL_UINT32(0, settings.snapshot().running_state_inactivity_timeout_ms);
+
+        RuntimeSettingsRecord::Values values{};
+        uint8_t after[MAX_RECORD_SIZE]{};
+        size_t after_length = 0;
+        TEST_ASSERT_TRUE(read_record(after, sizeof(after), &after_length));
+        TEST_ASSERT_EQUAL_UINT(RuntimeSettingsRecord::FILE_SIZE, after_length);
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(RuntimeSettingsRecord::DecodeResult::VALID), static_cast<int>(RuntimeSettingsRecord::decode(after, after_length, values)));
+        TEST_ASSERT_EQUAL_UINT32(0, values.inactivity_timeout_ms);
+        TEST_ASSERT_FALSE(record_matches(before, before_length));
+    }
+
+    void test_axis_limit_set_persists_and_invalid_value_is_atomic()
+    {
+        TEST_ASSERT_TRUE(FilesystemManager::begin());
+
+        uint8_t before[MAX_RECORD_SIZE]{};
+        size_t before_length = 0;
+        TEST_ASSERT_TRUE(make_valid_record(before, &before_length));
+
+        RuntimeSettings& settings = RuntimeSettings::instance();
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(RuntimeSettings::SetResult::APPLIED), static_cast<int>(settings.setParameter(RuntimeSettingsParameter::Key::AXIS_OUTPUT_LIMIT, 120)));
+        TEST_ASSERT_EQUAL_UINT16(120, settings.snapshot().axis_limit);
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(RuntimeSettings::SetResult::INVALID_VALUE), static_cast<int>(settings.setParameter(RuntimeSettingsParameter::Key::AXIS_OUTPUT_LIMIT, 351)));
+        TEST_ASSERT_EQUAL_UINT16(120, settings.snapshot().axis_limit);
+
+        RuntimeSettingsRecord::Values values{};
+        uint8_t after[MAX_RECORD_SIZE]{};
+        size_t after_length = 0;
+        TEST_ASSERT_TRUE(read_record(after, sizeof(after), &after_length));
+        TEST_ASSERT_EQUAL_UINT(RuntimeSettingsRecord::FILE_SIZE, after_length);
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(RuntimeSettingsRecord::DecodeResult::VALID), static_cast<int>(RuntimeSettingsRecord::decode(after, after_length, values)));
+        TEST_ASSERT_EQUAL_UINT16(120, values.axis_limit);
+        TEST_ASSERT_FALSE(record_matches(before, before_length));
+    }
+
+    void test_restore_and_persist_runtime_defaults_at_suite_end()
+    {
+        TEST_ASSERT_TRUE(RuntimeSettings::instance().resetToDefaults());
+        assert_defaults();
+
+        uint8_t record[MAX_RECORD_SIZE]{};
+        size_t length = 0;
+        TEST_ASSERT_TRUE(read_record(record, sizeof(record), &length));
+        TEST_ASSERT_EQUAL_UINT(RuntimeSettingsRecord::FILE_SIZE, length);
+        RuntimeSettingsRecord::Values values{};
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(RuntimeSettingsRecord::DecodeResult::VALID), static_cast<int>(RuntimeSettingsRecord::decode(record, length, values)));
+        TEST_ASSERT_EQUAL_UINT32(RUNNING_STATE_INACTIVITY_TIMEOUT_MS, values.inactivity_timeout_ms);
+        TEST_ASSERT_EQUAL_UINT16(AXIS_LIMIT, values.axis_limit);
+    }
 }
 
 void setUp() {}
@@ -270,6 +389,10 @@ void setup()
     RUN_TEST(test_setting_default_repairs_invalid_record);
     RUN_TEST(test_rgb_set_persists_and_invalid_glow_range_is_atomic);
     RUN_TEST(test_translation_normalization_set_persists_and_invalid_value_is_atomic);
+    RUN_TEST(test_motion_settings_set_persists_and_invalid_value_is_atomic);
+    RUN_TEST(test_inactivity_timeout_set_persists_and_invalid_value_is_atomic);
+    RUN_TEST(test_axis_limit_set_persists_and_invalid_value_is_atomic);
+    RUN_TEST(test_restore_and_persist_runtime_defaults_at_suite_end);
     UNITY_END();
 }
 

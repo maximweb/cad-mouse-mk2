@@ -20,7 +20,7 @@
 // =============================================================================
 
 #define LED_COUNT 8
-#define LED_BRIGHTNESS 40                              // 0..255; base brightness for permanent LED effects
+#define LED_BRIGHTNESS 40 // 0..255; base brightness for permanent LED effects
 #define LED_MASTER_ENABLED true
 #define LED_STATUS_DIM_BRIGHTNESS 8
 #define LED_BOOT_COLOR 0xFFFF00                        // Yellow
@@ -162,9 +162,9 @@
 // HID OUTPUT
 // =============================================================================
 
-// Positive HID logical limit; the report range is [-AXIS_LIMIT, +AXIS_LIMIT].
-// Must stay within the signed 16-bit range; no runtime clamp is applied.
-#define AXIS_LIMIT 350 // 1..32767; higher values increase maximum on-screen velocity
+// Fixed HID descriptor range; runtime AXIS_LIMIT is software-clamped within this range.
+#define HID_REPORT_LOGICAL_LIMIT 350
+#define AXIS_LIMIT 350 // Runtime default; allowed range is 1..HID_REPORT_LOGICAL_LIMIT
 
 // =============================================================================
 // DEBUGGING AND PROFILING

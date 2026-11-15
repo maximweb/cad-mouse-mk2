@@ -107,6 +107,7 @@ public:
     uint32_t get_last_filtered_data_received_time_ms();
     void set_last_filtered_data_received_time_ms(uint32_t time_ms);
     Calibration::LoadState get_calibration_load_state();
+    bool reset_calibration();
 
     void enter_BOOT();
     void enter_CHECK_SENSORS();

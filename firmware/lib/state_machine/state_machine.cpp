@@ -69,6 +69,18 @@ Calibration::LoadState StateMachine::get_calibration_load_state()
     return m_calibration_load_state;
 }
 
+bool StateMachine::reset_calibration()
+{
+    if (!Calibration::reset_calibration(m_dipole_model)) {
+        return false;
+    }
+    m_calibration_load_state = Calibration::LoadState::NO_FILE_USING_DEFAULTS;
+    if (m_state == State::RUNNING) {
+        enter_RUNNING_WITHOUT_CALIBRATION();
+    }
+    return true;
+}
+
 uint32_t StateMachine::get_last_calibration_sample_time_ms()
 {
     return m_last_calibration_sample_time_ms;

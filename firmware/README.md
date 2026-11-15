@@ -72,6 +72,11 @@ Calibration is done in firmware by
 - fitting tiny x,y,z,rx,ry,rz offsets due to slight assembly inacuracies also using the dipole physics engine
 - persisting the calibration results to file with LittleFS
 
+Calibration is stored as a 42-byte versioned record: `CAL` magic, version, 36-byte payload of
+nine little-endian FLOAT32 values, and CRC-8 checksum. The previous raw 36-byte struct format is
+incompatible and causes fresh calibration; it is not converted. `CLEAR_CALIBRATION CONFIRM`
+removes the file and resets calibration samples, active dipole values, and calibration status.
+
 Runtime settings are stored separately from calibration data in the same LittleFS partition.
 The firmware mounts LittleFS without automatic formatting. If mounting fails, calibration
 cannot be loaded or saved, and runtime settings use `config.h` defaults without persistence.
@@ -85,20 +90,33 @@ Initial start triggers calibration and attempts to store it to LittleFS. Consecu
 
 The secondary USB CDC interface accepts newline-terminated ASCII commands. The protocol uses
 named commands and named runtime keys, with no numeric command, parameter, or status IDs.
+The primary `Serial` CDC interface is reserved for firmware logs and PlatformIO monitoring; the
+secondary interface advertises itself as `Settings CLI` and accepts the commands below. Both CDC
+ports share the USB product name, so the host helper identifies `Settings CLI` with a read-only
+`HELLO` handshake and selects the other port for PlatformIO upload.
 
-| Request                                  | Response example                                                                                                                 |
-| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `HELLO`                                  | `OK PROTOCOL_VERSION=1`                                                                                                          |
-| `GET_SETTINGS`                           | `OK LED_BRIGHTNESS=40 LED_USE_INPUT_GLOW_EFFECT=1 LED_MASTER_ENABLED=1 LED_STATUS_DIM_BRIGHTNESS=8 LED_RUNNING_COLOR=FFFFFF ...` |
-| `GET_PARAMETER LED_BRIGHTNESS`           | `OK LED_BRIGHTNESS=40`                                                                                                           |
-| `SET_PARAMETER LED_BRIGHTNESS=40`        | `OK LED_BRIGHTNESS=40`                                                                                                           |
-| `GET_PARAMETER LED_INPUT_GLOW_COLOR`     | `OK LED_INPUT_GLOW_COLOR=00FFFF`                                                                                                 |
-| `SET_PARAMETER LED_RUNNING_COLOR=FFFFFF` | `OK LED_RUNNING_COLOR=FFFFFF`                                                                                                    |
-| `GET_PARAMETER NORMALIZATION_X_MAX`      | `OK NORMALIZATION_X_MAX=1.700000`                                                                                                |
-| `SET_PARAMETER NORMALIZATION_X_MAX=2.75` | `OK NORMALIZATION_X_MAX=2.750000`                                                                                                |
-| `START_CALIBRATION`                      | `OK state=CALIBRATE_COLLECT` or `ERR REJECTED`                                                                                   |
-| `GET_CALIBRATION_STATUS`                 | `OK state=RUNNING load_state=FROM_FILE samples=0 target_samples=100`                                                             |
-| `GET_CALIBRATION_DATA`                   | Named `moment_1..3` and `offset_x/y/z/rx/ry/rz` key-value pairs                                                                  |
+| Request                                             | Response example                                                                                                                 |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `HELLO`                                             | `OK PROTOCOL_VERSION=1`                                                                                                          |
+| `GET_SETTINGS`                                      | `OK LED_BRIGHTNESS=40 LED_USE_INPUT_GLOW_EFFECT=1 LED_MASTER_ENABLED=1 LED_STATUS_DIM_BRIGHTNESS=8 LED_RUNNING_COLOR=FFFFFF ...` |
+| `GET_PARAMETER LED_BRIGHTNESS`                      | `OK LED_BRIGHTNESS=40`                                                                                                           |
+| `SET_PARAMETER LED_BRIGHTNESS=40`                   | `OK LED_BRIGHTNESS=40`                                                                                                           |
+| `GET_PARAMETER LED_INPUT_GLOW_COLOR`                | `OK LED_INPUT_GLOW_COLOR=00FFFF`                                                                                                 |
+| `SET_PARAMETER LED_RUNNING_COLOR=FFFFFF`            | `OK LED_RUNNING_COLOR=FFFFFF`                                                                                                    |
+| `GET_PARAMETER NORMALIZATION_X_MAX`                 | `OK NORMALIZATION_X_MAX=1.700000`                                                                                                |
+| `SET_PARAMETER NORMALIZATION_X_MAX=2.75`            | `OK NORMALIZATION_X_MAX=2.750000`                                                                                                |
+| `GET_PARAMETER NORMALIZATION_RX_MAX`                | `OK NORMALIZATION_RX_MAX=6.500000`                                                                                               |
+| `SET_PARAMETER DEADZONE_TRANSLATION_THRESHOLD=0.1`  | `OK DEADZONE_TRANSLATION_THRESHOLD=0.100000`                                                                                     |
+| `GET_PARAMETER ISOLATION_POWER`                     | `OK ISOLATION_POWER=3.000000`                                                                                                    |
+| `GET_PARAMETER EKF_PROCESS_NOISE_STD`               | `OK EKF_PROCESS_NOISE_STD=1.000000`                                                                                              |
+| `GET_PARAMETER RUNNING_STATE_INACTIVITY_TIMEOUT_MS` | `OK RUNNING_STATE_INACTIVITY_TIMEOUT_MS=60000`                                                                                   |
+| `SET_PARAMETER AXIS_LIMIT=200`                      | `OK AXIS_LIMIT=200`                                                                                                              |
+| `START_CALIBRATION`                                 | `OK state=CALIBRATE_COLLECT` or `ERR REJECTED`                                                                                   |
+| `GET_CALIBRATION_STATUS`                            | `OK state=RUNNING load_state=FROM_FILE samples=0 target_samples=100`                                                             |
+| `GET_CALIBRATION_DATA`                              | Named `moment_1..3` and `offset_x/y/z/rx/ry/rz` key-value pairs                                                                  |
+| `RESET_RUNTIME_DEFAULTS`                            | Resets and synchronously saves runtime defaults without changing calibration                                                     |
+| `FORMAT_KEEP_SETTINGS CONFIRM`                      | Formats LittleFS, clears calibration, and restores the runtime snapshot                                                          |
+| `FACTORY_RESET CONFIRM`                             | Formats LittleFS and synchronously saves runtime defaults and calibration defaults                                               |
 
 Failures use `ERR <CODE> [key=value]`, e.g. `ERR UNKNOWN_KEY` or `ERR INVALID_VALUE
 LED_BRIGHTNESS=999`. Runtime types come from the key: booleans are canonical `0`/`1`, unsigned
@@ -108,6 +126,65 @@ are synchronously persisted in the versioned, checksummed LittleFS record; `ERR 
 means the value changed in RAM but could not be persisted. `GET_SETTINGS` is a named snapshot, not
 a numeric legacy protocol. The CDC text format is independent of the binary LittleFS format.
 Glow brightness must satisfy `LED_INPUT_GLOW_MIN_BRIGHTNESS <= LED_BRIGHTNESS <= LED_INPUT_GLOW_MAX_BRIGHTNESS`; invalid changes are rejected without applying or saving them.
+Translation limits accept `0.1..100.0` mm; rotation limits accept `0.1..180.0` degrees. Deadzone
+thresholds accept `0..0.95`, isolation power accepts `0.5`, `1`, `2`, or `3`, and both EKF noise
+standard deviations accept values in `(0, 100]`. The v8 LittleFS record stores the full motion
+configuration in 95 bytes (89-byte payload); older versions remain incompatible and are
+preserved without conversion or overwrite. `RUNNING_STATE_INACTIVITY_TIMEOUT_MS` accepts
+`0..3600000` ms, where zero disables inactivity sleep. `AXIS_LIMIT` accepts `1..350` and clamps
+the HID report values while the descriptor remains fixed at `[-350, +350]`.
+
+Destructive calibration/filesystem commands require the exact `CONFIRM` argument. Maintenance
+commands are rejected with `BUSY` outside the running states. Format/reset errors include the
+filesystem, calibration, and settings state so a partial operation is visible; `settings=ram_only`
+means the requested runtime values are active but could not be persisted.
+
+#### Host Tools (macOS, Windows, Linux)
+
+Install `pyserial` in the Python environment used for the tools:
+
+```sh
+python -m pip install pyserial
+```
+
+From the repository root, discover the primary CDC port or upload without writing a machine-specific
+port into `platformio.ini`:
+
+```sh
+python tools/pio_port.py
+python tools/pio_port.py --run -e RP2350 -t upload
+```
+
+The selector matches the device USB VID/PID and serial number, then probes the two interfaces to
+identify the Settings CLI. It prints a clear error if there is not exactly one device or the
+interfaces cannot be identified; pass `--serial-number` when multiple devices are connected, or
+`--port` to provide the primary port explicitly. macOS commonly names ports `/dev/cu.usbmodem*`,
+Windows uses `COM*`, and Linux commonly uses `/dev/ttyACM*`; the helper avoids depending on those
+OS-specific patterns. Firmware logs are available on the printed primary port, and settings
+commands discover the secondary port independently.
+
+Host settings examples:
+
+```sh
+python tools/serial_settings.py get
+python tools/serial_settings.py export
+python tools/serial_settings.py apply
+python tools/serial_settings.py set AXIS_LIMIT 200
+python tools/serial_settings.py maintenance reset-runtime-defaults
+python tools/serial_settings.py maintenance factory-reset --confirm
+```
+
+`export` writes a complete named-key JSON snapshot to the per-user settings path unless an explicit
+path is supplied. `apply` accepts a partial JSON object at that path or an explicit path; omitted
+settings remain unchanged, unknown keys are reported and ignored, and all known values plus
+cross-setting constraints are validated before the first write. The default paths are
+`~/Library/Application Support/CAD Mouse MK2/settings.json` on macOS,
+`%APPDATA%\CAD Mouse MK2\settings.json` on Windows, and
+`${XDG_CONFIG_HOME:-~/.config}/cad-mouse-mk2/settings.json` on Linux. An explicit path is useful
+for backups and sharing a partial configuration.
+`maintenance clear-calibration`, `maintenance format-keep-settings`, and `maintenance factory-reset`
+require `--confirm`; runtime defaults do not. Commands report whether LittleFS, calibration, and
+settings were changed or persisted.
 
 `LED_MASTER_ENABLED` is also controlled by HID Output Report 4, using one byte with value `0` or
 `1`. CDC and HID update the same persisted runtime setting. When disabled, permanent running colors

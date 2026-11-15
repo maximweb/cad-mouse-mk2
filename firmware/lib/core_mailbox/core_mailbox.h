@@ -2,12 +2,13 @@
 
 #include <Arduino.h>
 
+#include "runtime_filter_config.h"
+
 namespace CoreMailbox {
 
     struct RawSensorData {
         float values[9];
-        float translation_limits_max[3];
-        float translation_limits_min[3];
+        RuntimeFilterConfig filter_config;
         uint32_t timestamp_us;
     };
 
@@ -19,7 +20,7 @@ namespace CoreMailbox {
     void setCore1Sleeping(bool sleeping);
     bool core1Sleeping();
 
-    void publishRaw(const float (&values)[9], uint32_t timestamp_us, const float (&translation_limits_max)[3], const float (&translation_limits_min)[3]);
+    void publishRaw(const float (&values)[9], uint32_t timestamp_us, const RuntimeFilterConfig& filter_config);
     bool consumeRaw(uint32_t& last_sequence, RawSensorData& data);
 
     void publishFiltered(const float (&state)[12], float dt);

@@ -38,15 +38,22 @@ namespace CoreMailbox {
         return g_core1_sleeping != 0u;
     }
 
-    void publishRaw(const float (&values)[9], uint32_t timestamp_us, const float (&translation_limits_max)[3], const float (&translation_limits_min)[3])
+    void publishRaw(const float (&values)[9], uint32_t timestamp_us, const RuntimeFilterConfig& filter_config)
     {
         const uint32_t sequence = g_raw_sequence;
         g_raw_sequence = sequence + 1u;
         __dmb();
 
         copyToVolatile(g_raw_data.values, values);
-        copyToVolatile(g_raw_data.translation_limits_max, translation_limits_max);
-        copyToVolatile(g_raw_data.translation_limits_min, translation_limits_min);
+        copyToVolatile(g_raw_data.filter_config.translation_limits_max, filter_config.translation_limits_max);
+        copyToVolatile(g_raw_data.filter_config.translation_limits_min, filter_config.translation_limits_min);
+        copyToVolatile(g_raw_data.filter_config.rotation_limits_max, filter_config.rotation_limits_max);
+        copyToVolatile(g_raw_data.filter_config.rotation_limits_min, filter_config.rotation_limits_min);
+        g_raw_data.filter_config.translation_deadzone_threshold = filter_config.translation_deadzone_threshold;
+        g_raw_data.filter_config.rotation_deadzone_threshold = filter_config.rotation_deadzone_threshold;
+        g_raw_data.filter_config.isolation_power = filter_config.isolation_power;
+        g_raw_data.filter_config.ekf_process_noise_std = filter_config.ekf_process_noise_std;
+        g_raw_data.filter_config.ekf_sensor_noise_std = filter_config.ekf_sensor_noise_std;
         g_raw_data.timestamp_us = timestamp_us;
 
         __dmb();
@@ -66,8 +73,15 @@ namespace CoreMailbox {
 
             __dmb();
             copyFromVolatile(data.values, g_raw_data.values);
-            copyFromVolatile(data.translation_limits_max, g_raw_data.translation_limits_max);
-            copyFromVolatile(data.translation_limits_min, g_raw_data.translation_limits_min);
+            copyFromVolatile(data.filter_config.translation_limits_max, g_raw_data.filter_config.translation_limits_max);
+            copyFromVolatile(data.filter_config.translation_limits_min, g_raw_data.filter_config.translation_limits_min);
+            copyFromVolatile(data.filter_config.rotation_limits_max, g_raw_data.filter_config.rotation_limits_max);
+            copyFromVolatile(data.filter_config.rotation_limits_min, g_raw_data.filter_config.rotation_limits_min);
+            data.filter_config.translation_deadzone_threshold = g_raw_data.filter_config.translation_deadzone_threshold;
+            data.filter_config.rotation_deadzone_threshold = g_raw_data.filter_config.rotation_deadzone_threshold;
+            data.filter_config.isolation_power = g_raw_data.filter_config.isolation_power;
+            data.filter_config.ekf_process_noise_std = g_raw_data.filter_config.ekf_process_noise_std;
+            data.filter_config.ekf_sensor_noise_std = g_raw_data.filter_config.ekf_sensor_noise_std;
             data.timestamp_us = g_raw_data.timestamp_us;
             __dmb();
 

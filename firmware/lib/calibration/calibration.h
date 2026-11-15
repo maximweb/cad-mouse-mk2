@@ -37,4 +37,5 @@ namespace Calibration {
     bool save_calibration_data(const CalibrationData& data);
     bool load_calibration_data(CalibrationData& data);
     bool delete_calibration_data();
+    bool reset_calibration(DipoleModel& dipole_model);
 }

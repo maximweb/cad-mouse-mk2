@@ -236,6 +236,34 @@ void SerialCommandController::processCommand(char* command)
         return;
     }
 
+    if (strcmp(command_name, "CLEAR_CALIBRATION") == 0) {
+        if (argument == nullptr || strcmp(argument, "CONFIRM") != 0 || extra_argument != nullptr) {
+            sendError("CONFIRMATION_REQUIRED", "example=CLEAR_CALIBRATION CONFIRM");
+            return;
+        }
+        sendMaintenanceOutcome(command_name, SystemMaintenance::clearCalibration(m_state_machine));
+        return;
+    }
+
+    if (strcmp(command_name, "RESET_RUNTIME_DEFAULTS") == 0) {
+        if (argument != nullptr || extra_argument != nullptr) {
+            sendError("INVALID_ARGUMENT");
+            return;
+        }
+        sendMaintenanceOutcome(command_name, SystemMaintenance::resetRuntimeDefaults(m_state_machine));
+        return;
+    }
+
+    if (strcmp(command_name, "FORMAT_KEEP_SETTINGS") == 0 || strcmp(command_name, "FACTORY_RESET") == 0) {
+        if (argument == nullptr || strcmp(argument, "CONFIRM") != 0 || extra_argument != nullptr) {
+            sendError("CONFIRMATION_REQUIRED", strcmp(command_name, "FORMAT_KEEP_SETTINGS") == 0 ? "example=FORMAT_KEEP_SETTINGS CONFIRM" : "example=FACTORY_RESET CONFIRM");
+            return;
+        }
+        const SystemMaintenance::Outcome outcome = strcmp(command_name, "FORMAT_KEEP_SETTINGS") == 0 ? SystemMaintenance::formatKeepSettings(m_state_machine) : SystemMaintenance::factoryReset(m_state_machine);
+        sendMaintenanceOutcome(command_name, outcome);
+        return;
+    }
+
     char details[COMMAND_BUFFER_SIZE];
     snprintf(details, sizeof(details), "name=%s", command_name);
     sendError("UNKNOWN_COMMAND", details);
@@ -274,6 +302,19 @@ void SerialCommandController::sendSettings()
       RuntimeSettingsParameter::Key::TRANSLATION_Y_MIN,
       RuntimeSettingsParameter::Key::TRANSLATION_Z_MAX,
       RuntimeSettingsParameter::Key::TRANSLATION_Z_MIN,
+      RuntimeSettingsParameter::Key::ROTATION_X_MAX,
+      RuntimeSettingsParameter::Key::ROTATION_X_MIN,
+      RuntimeSettingsParameter::Key::ROTATION_Y_MAX,
+      RuntimeSettingsParameter::Key::ROTATION_Y_MIN,
+      RuntimeSettingsParameter::Key::ROTATION_Z_MAX,
+      RuntimeSettingsParameter::Key::ROTATION_Z_MIN,
+      RuntimeSettingsParameter::Key::TRANSLATION_DEADZONE,
+      RuntimeSettingsParameter::Key::ROTATION_DEADZONE,
+      RuntimeSettingsParameter::Key::ISOLATION_CURVE_POWER,
+      RuntimeSettingsParameter::Key::EKF_PROCESS_NOISE,
+      RuntimeSettingsParameter::Key::EKF_SENSOR_NOISE,
+      RuntimeSettingsParameter::Key::INACTIVITY_TIMEOUT_MS,
+      RuntimeSettingsParameter::Key::AXIS_OUTPUT_LIMIT,
     };
 
     m_serial.print("OK");
@@ -354,5 +395,30 @@ void SerialCommandController::sendCalibrationData()
     m_serial.print(offsets[4], 8);
     m_serial.print(" offset_rz=");
     m_serial.print(offsets[5], 8);
+    m_serial.println();
+}
+
+void SerialCommandController::sendMaintenanceOutcome(const char* action, const SystemMaintenance::Outcome& outcome)
+{
+    if (outcome.succeeded()) {
+        m_serial.print("OK ");
+    }
+    else {
+        m_serial.print("ERR ");
+        m_serial.print(outcome.error_code);
+        m_serial.print(' ');
+    }
+    m_serial.print(action);
+    m_serial.print(" filesystem=");
+    m_serial.print(outcome.filesystem_ready ? "ready" : "unavailable");
+    m_serial.print(" calibration=");
+    m_serial.print(outcome.calibration_reset ? "reset" : "unchanged");
+    m_serial.print(" settings=");
+    if (!outcome.settings_changed) {
+        m_serial.print("unchanged");
+    }
+    else {
+        m_serial.print(outcome.settings_persisted ? "persisted" : "ram_only");
+    }
     m_serial.println();
 }

@@ -8,9 +8,9 @@
 
 namespace RuntimeSettingsRecord {
     constexpr uint8_t MAGIC[3] = {'C', 'M', 'S'};
-    constexpr uint8_t VERSION = 5;
-    constexpr uint8_t PAYLOAD_SIZE = 39;
-    constexpr size_t FILE_SIZE = 45;
+    constexpr uint8_t VERSION = 8;
+    constexpr uint8_t PAYLOAD_SIZE = 89;
+    constexpr size_t FILE_SIZE = 95;
 
     static_assert(sizeof(float) == sizeof(uint32_t), "Runtime settings require 32-bit floats");
 
@@ -40,7 +40,27 @@ namespace RuntimeSettingsRecord {
         float normalization_y_min;
         float normalization_z_max;
         float normalization_z_min;
+        float normalization_rx_max;
+        float normalization_rx_min;
+        float normalization_ry_max;
+        float normalization_ry_min;
+        float normalization_rz_max;
+        float normalization_rz_min;
+        float deadzone_translation_threshold;
+        float deadzone_rotation_threshold;
+        float isolation_power;
+        float ekf_process_noise_std;
+        float ekf_sensor_noise_std;
+        uint32_t inactivity_timeout_ms;
+        uint16_t axis_limit;
     };
+
+    inline bool isValidMotionSettings(const Values& values)
+    {
+        return RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::TRANSLATION_X_MAX, values.normalization_x_max) && RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::TRANSLATION_X_MIN, values.normalization_x_min) && RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::TRANSLATION_Y_MAX, values.normalization_y_max) && RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::TRANSLATION_Y_MIN, values.normalization_y_min) && RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::TRANSLATION_Z_MAX, values.normalization_z_max) && RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::TRANSLATION_Z_MIN, values.normalization_z_min) && RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::ROTATION_X_MAX, values.normalization_rx_max) &&
+               RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::ROTATION_X_MIN, values.normalization_rx_min) && RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::ROTATION_Y_MAX, values.normalization_ry_max) && RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::ROTATION_Y_MIN, values.normalization_ry_min) && RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::ROTATION_Z_MAX, values.normalization_rz_max) && RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::ROTATION_Z_MIN, values.normalization_rz_min) && RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::TRANSLATION_DEADZONE, values.deadzone_translation_threshold) && RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::ROTATION_DEADZONE, values.deadzone_rotation_threshold) &&
+               RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::ISOLATION_CURVE_POWER, values.isolation_power) && RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::EKF_PROCESS_NOISE, values.ekf_process_noise_std) && RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::EKF_SENSOR_NOISE, values.ekf_sensor_noise_std);
+    }
 
     inline float decodeFloat32(const uint8_t* data)
     {
@@ -58,6 +78,30 @@ namespace RuntimeSettingsRecord {
         data[1] = static_cast<uint8_t>(bits >> 8);
         data[2] = static_cast<uint8_t>(bits >> 16);
         data[3] = static_cast<uint8_t>(bits >> 24);
+    }
+
+    inline uint32_t decodeUint32(const uint8_t* data)
+    {
+        return static_cast<uint32_t>(data[0]) | (static_cast<uint32_t>(data[1]) << 8) | (static_cast<uint32_t>(data[2]) << 16) | (static_cast<uint32_t>(data[3]) << 24);
+    }
+
+    inline void encodeUint32(uint32_t value, uint8_t* data)
+    {
+        data[0] = static_cast<uint8_t>(value);
+        data[1] = static_cast<uint8_t>(value >> 8);
+        data[2] = static_cast<uint8_t>(value >> 16);
+        data[3] = static_cast<uint8_t>(value >> 24);
+    }
+
+    inline uint16_t decodeUint16(const uint8_t* data)
+    {
+        return static_cast<uint16_t>(data[0] | (static_cast<uint16_t>(data[1]) << 8));
+    }
+
+    inline void encodeUint16(uint16_t value, uint8_t* data)
+    {
+        data[0] = static_cast<uint8_t>(value);
+        data[1] = static_cast<uint8_t>(value >> 8);
     }
 
     inline uint8_t checksum(const uint8_t* data, size_t length)
@@ -94,23 +138,9 @@ namespace RuntimeSettingsRecord {
         }
 
         const Values decoded{
-          data[5],
-          data[6] != 0,
-          data[7] != 0,
-          data[8],
-          static_cast<uint32_t>(data[9] << 16 | data[10] << 8 | data[11]),
-          static_cast<uint32_t>(data[12] << 16 | data[13] << 8 | data[14]),
-          static_cast<uint32_t>(data[15] << 16 | data[16] << 8 | data[17]),
-          data[18],
-          data[19],
-          decodeFloat32(&data[20]),
-          decodeFloat32(&data[24]),
-          decodeFloat32(&data[28]),
-          decodeFloat32(&data[32]),
-          decodeFloat32(&data[36]),
-          decodeFloat32(&data[40]),
+          data[5], data[6] != 0, data[7] != 0, data[8], static_cast<uint32_t>(data[9] << 16 | data[10] << 8 | data[11]), static_cast<uint32_t>(data[12] << 16 | data[13] << 8 | data[14]), static_cast<uint32_t>(data[15] << 16 | data[16] << 8 | data[17]), data[18], data[19], decodeFloat32(&data[20]), decodeFloat32(&data[24]), decodeFloat32(&data[28]), decodeFloat32(&data[32]), decodeFloat32(&data[36]), decodeFloat32(&data[40]), decodeFloat32(&data[44]), decodeFloat32(&data[48]), decodeFloat32(&data[52]), decodeFloat32(&data[56]), decodeFloat32(&data[60]), decodeFloat32(&data[64]), decodeFloat32(&data[68]), decodeFloat32(&data[72]), decodeFloat32(&data[76]), decodeFloat32(&data[80]), decodeFloat32(&data[84]), decodeUint32(&data[88]), decodeUint16(&data[92]),
         };
-        if (!RuntimeSettingsParameter::isValidTranslationNormalization(decoded.normalization_x_max) || !RuntimeSettingsParameter::isValidTranslationNormalization(decoded.normalization_x_min) || !RuntimeSettingsParameter::isValidTranslationNormalization(decoded.normalization_y_max) || !RuntimeSettingsParameter::isValidTranslationNormalization(decoded.normalization_y_min) || !RuntimeSettingsParameter::isValidTranslationNormalization(decoded.normalization_z_max) || !RuntimeSettingsParameter::isValidTranslationNormalization(decoded.normalization_z_min)) {
+        if (!isValidMotionSettings(decoded) || !RuntimeSettingsParameter::isValidUint32Parameter(RuntimeSettingsParameter::Key::INACTIVITY_TIMEOUT_MS, decoded.inactivity_timeout_ms) || !RuntimeSettingsParameter::isValidUint16Parameter(RuntimeSettingsParameter::Key::AXIS_OUTPUT_LIMIT, decoded.axis_limit)) {
             return DecodeResult::INVALID_VALUE;
         }
         values = decoded;
@@ -119,7 +149,7 @@ namespace RuntimeSettingsRecord {
 
     inline bool encode(const Values& values, uint8_t* data, size_t capacity)
     {
-        if (data == nullptr || capacity < FILE_SIZE || values.led_running_color > 0xFFFFFF || values.led_running_without_calibration_color > 0xFFFFFF || values.led_input_glow_color > 0xFFFFFF || values.led_input_glow_min_brightness > values.led_brightness || values.led_brightness > values.led_input_glow_max_brightness || !RuntimeSettingsParameter::isValidTranslationNormalization(values.normalization_x_max) || !RuntimeSettingsParameter::isValidTranslationNormalization(values.normalization_x_min) || !RuntimeSettingsParameter::isValidTranslationNormalization(values.normalization_y_max) || !RuntimeSettingsParameter::isValidTranslationNormalization(values.normalization_y_min) || !RuntimeSettingsParameter::isValidTranslationNormalization(values.normalization_z_max) || !RuntimeSettingsParameter::isValidTranslationNormalization(values.normalization_z_min)) {
+        if (data == nullptr || capacity < FILE_SIZE || values.led_running_color > 0xFFFFFF || values.led_running_without_calibration_color > 0xFFFFFF || values.led_input_glow_color > 0xFFFFFF || values.led_input_glow_min_brightness > values.led_brightness || values.led_brightness > values.led_input_glow_max_brightness || !isValidMotionSettings(values) || !RuntimeSettingsParameter::isValidUint32Parameter(RuntimeSettingsParameter::Key::INACTIVITY_TIMEOUT_MS, values.inactivity_timeout_ms) || !RuntimeSettingsParameter::isValidUint16Parameter(RuntimeSettingsParameter::Key::AXIS_OUTPUT_LIMIT, values.axis_limit)) {
             return false;
         }
 
@@ -149,7 +179,20 @@ namespace RuntimeSettingsRecord {
         encodeFloat32(values.normalization_y_min, &data[32]);
         encodeFloat32(values.normalization_z_max, &data[36]);
         encodeFloat32(values.normalization_z_min, &data[40]);
-        data[44] = checksum(data, FILE_SIZE - 1);
+        encodeFloat32(values.normalization_rx_max, &data[44]);
+        encodeFloat32(values.normalization_rx_min, &data[48]);
+        encodeFloat32(values.normalization_ry_max, &data[52]);
+        encodeFloat32(values.normalization_ry_min, &data[56]);
+        encodeFloat32(values.normalization_rz_max, &data[60]);
+        encodeFloat32(values.normalization_rz_min, &data[64]);
+        encodeFloat32(values.deadzone_translation_threshold, &data[68]);
+        encodeFloat32(values.deadzone_rotation_threshold, &data[72]);
+        encodeFloat32(values.isolation_power, &data[76]);
+        encodeFloat32(values.ekf_process_noise_std, &data[80]);
+        encodeFloat32(values.ekf_sensor_noise_std, &data[84]);
+        encodeUint32(values.inactivity_timeout_ms, &data[88]);
+        encodeUint16(values.axis_limit, &data[92]);
+        data[94] = checksum(data, FILE_SIZE - 1);
         return true;
     }
 }

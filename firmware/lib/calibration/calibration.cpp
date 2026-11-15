@@ -1,5 +1,6 @@
 #include "calibration.h"
 
+#include "calibration_record.h"
 #include "dipole_model.h"
 #include "filesystem_manager.h"
 #include <LittleFS.h>
@@ -421,18 +422,27 @@ bool Calibration::save_calibration_data(const CalibrationData& data)
         return false;
     }
 
+    CalibrationRecord::Values values{};
+    memcpy(values.magnetic_moments, data.magnetic_moments, sizeof(values.magnetic_moments));
+    memcpy(values.offsets, data.offsets, sizeof(values.offsets));
+    uint8_t record[CalibrationRecord::FILE_SIZE]{};
+    if (!CalibrationRecord::encode(values, record, sizeof(record))) {
+        Serial.println("Calibration data contains invalid values");
+        return false;
+    }
+
     File file = LittleFS.open("/calibration.bin", "w");
     if (!file) {
         Serial.println("Failed to open calibration data file for writing");
         return false;
     }
 
-    size_t written = file.write(reinterpret_cast<const uint8_t*>(&data), sizeof(CalibrationData));
+    size_t written = file.write(record, sizeof(record));
 
     file.flush();
     file.close();
 
-    if (written != sizeof(CalibrationData)) {
+    if (written != sizeof(record)) {
         Serial.println("Failed to write complete calibration data");
         return false;
     }
@@ -453,13 +463,24 @@ bool Calibration::load_calibration_data(CalibrationData& data)
         return false;
     }
 
-    size_t read = file.read(reinterpret_cast<uint8_t*>(&data), sizeof(CalibrationData));
+    uint8_t record[CalibrationRecord::FILE_SIZE]{};
+    const size_t file_size = file.size();
+    size_t read = file.read(record, sizeof(record));
     file.close();
 
-    if (read != sizeof(CalibrationData)) {
-        Serial.println("Failed to read complete calibration data");
+    if (file_size != CalibrationRecord::FILE_SIZE || read != CalibrationRecord::FILE_SIZE) {
+        Serial.println("Calibration data file has an unsupported size or format");
         return false;
     }
+
+    CalibrationRecord::Values values{};
+    if (CalibrationRecord::decode(record, read, values) != CalibrationRecord::DecodeResult::VALID) {
+        Serial.println("Calibration data record is invalid");
+        return false;
+    }
+
+    memcpy(data.magnetic_moments, values.magnetic_moments, sizeof(data.magnetic_moments));
+    memcpy(data.offsets, values.offsets, sizeof(data.offsets));
 
     return true;
 }
@@ -477,5 +498,15 @@ bool Calibration::delete_calibration_data()
             return false;
         }
     }
+    return true;
+}
+
+bool Calibration::reset_calibration(DipoleModel& dipole_model)
+{
+    if (!delete_calibration_data()) {
+        return false;
+    }
+    reset_calibration_data();
+    dipole_model.reset_to_defaults();
     return true;
 }

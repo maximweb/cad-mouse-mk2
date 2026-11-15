@@ -12,7 +12,7 @@ namespace {
     using RuntimeSettingsRecord::DecodeResult;
     using RuntimeSettingsRecord::Values;
 
-    constexpr Values TEST_VALUES{37, false, true, 8, 0xFFFFFF, 0xFF6600, 0x00FFFF, 10, 255, 2.1f, 2.2f, 3.1f, 3.2f, 1.1f, 1.2f};
+    constexpr Values TEST_VALUES{37, false, true, 8, 0xFFFFFF, 0xFF6600, 0x00FFFF, 10, 255, 2.1f, 2.2f, 3.1f, 3.2f, 1.1f, 1.2f, 6.5f, 6.4f, 6.3f, 6.2f, 5.5f, 5.4f, 0.05f, 0.04f, 3.0f, 1.0f, 5.0f, 60000, 350};
 
     void make_valid_record(uint8_t* data, const Values& values)
     {
@@ -41,6 +41,19 @@ namespace {
         TEST_ASSERT_FLOAT_WITHIN(0.0001f, TEST_VALUES.normalization_y_min, actual.normalization_y_min);
         TEST_ASSERT_FLOAT_WITHIN(0.0001f, TEST_VALUES.normalization_z_max, actual.normalization_z_max);
         TEST_ASSERT_FLOAT_WITHIN(0.0001f, TEST_VALUES.normalization_z_min, actual.normalization_z_min);
+        TEST_ASSERT_FLOAT_WITHIN(0.0001f, TEST_VALUES.normalization_rx_max, actual.normalization_rx_max);
+        TEST_ASSERT_FLOAT_WITHIN(0.0001f, TEST_VALUES.normalization_rx_min, actual.normalization_rx_min);
+        TEST_ASSERT_FLOAT_WITHIN(0.0001f, TEST_VALUES.normalization_ry_max, actual.normalization_ry_max);
+        TEST_ASSERT_FLOAT_WITHIN(0.0001f, TEST_VALUES.normalization_ry_min, actual.normalization_ry_min);
+        TEST_ASSERT_FLOAT_WITHIN(0.0001f, TEST_VALUES.normalization_rz_max, actual.normalization_rz_max);
+        TEST_ASSERT_FLOAT_WITHIN(0.0001f, TEST_VALUES.normalization_rz_min, actual.normalization_rz_min);
+        TEST_ASSERT_FLOAT_WITHIN(0.0001f, TEST_VALUES.deadzone_translation_threshold, actual.deadzone_translation_threshold);
+        TEST_ASSERT_FLOAT_WITHIN(0.0001f, TEST_VALUES.deadzone_rotation_threshold, actual.deadzone_rotation_threshold);
+        TEST_ASSERT_FLOAT_WITHIN(0.0001f, TEST_VALUES.isolation_power, actual.isolation_power);
+        TEST_ASSERT_FLOAT_WITHIN(0.0001f, TEST_VALUES.ekf_process_noise_std, actual.ekf_process_noise_std);
+        TEST_ASSERT_FLOAT_WITHIN(0.0001f, TEST_VALUES.ekf_sensor_noise_std, actual.ekf_sensor_noise_std);
+        TEST_ASSERT_EQUAL_UINT32(TEST_VALUES.inactivity_timeout_ms, actual.inactivity_timeout_ms);
+        TEST_ASSERT_EQUAL_UINT16(TEST_VALUES.axis_limit, actual.axis_limit);
     }
 
     void test_unknown_version_with_valid_checksum_is_rejected()
@@ -124,6 +137,17 @@ namespace {
         TEST_ASSERT_EQUAL_INT(static_cast<int>(DecodeResult::INVALID_VALUE), static_cast<int>(RuntimeSettingsRecord::decode(record, sizeof(record), output)));
     }
 
+    void test_invalid_deadzone_record_is_rejected()
+    {
+        uint8_t record[RuntimeSettingsRecord::FILE_SIZE]{};
+        make_valid_record(record, TEST_VALUES);
+        RuntimeSettingsRecord::encodeFloat32(1.0f, &record[68]);
+        record[sizeof(record) - 1] = RuntimeSettingsRecord::checksum(record, sizeof(record) - 1);
+
+        Values output{};
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(DecodeResult::INVALID_VALUE), static_cast<int>(RuntimeSettingsRecord::decode(record, sizeof(record), output)));
+    }
+
     void test_parse_u8_key_value_boundaries()
     {
         Value parsed{Key::INPUT_GLOW_EFFECT, Type::BOOLEAN, 0};
@@ -180,6 +204,48 @@ namespace {
         TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::INVALID_VALUE), static_cast<int>(RuntimeSettingsParameter::parseAssignment("NORMALIZATION_Z_MIN=nan", parsed)));
     }
 
+    void test_parse_rotation_postprocessing_and_ekf_float_boundaries()
+    {
+        Value parsed{Key::BRIGHTNESS, Type::UINT8, 40};
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::VALID), static_cast<int>(RuntimeSettingsParameter::parseAssignment("NORMALIZATION_RX_MAX=180", parsed)));
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::VALID), static_cast<int>(RuntimeSettingsParameter::parseAssignment("DEADZONE_TRANSLATION_THRESHOLD=0", parsed)));
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::VALID), static_cast<int>(RuntimeSettingsParameter::parseAssignment("DEADZONE_ROTATION_THRESHOLD=0.95", parsed)));
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::VALID), static_cast<int>(RuntimeSettingsParameter::parseAssignment("ISOLATION_POWER=0.5", parsed)));
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::VALID), static_cast<int>(RuntimeSettingsParameter::parseAssignment("EKF_PROCESS_NOISE_STD=0.0001", parsed)));
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::VALID), static_cast<int>(RuntimeSettingsParameter::parseAssignment("EKF_SENSOR_NOISE_STD=100", parsed)));
+
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::INVALID_VALUE), static_cast<int>(RuntimeSettingsParameter::parseAssignment("NORMALIZATION_RZ_MIN=0", parsed)));
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::INVALID_VALUE), static_cast<int>(RuntimeSettingsParameter::parseAssignment("DEADZONE_TRANSLATION_THRESHOLD=1", parsed)));
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::INVALID_VALUE), static_cast<int>(RuntimeSettingsParameter::parseAssignment("ISOLATION_POWER=1.5", parsed)));
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::INVALID_VALUE), static_cast<int>(RuntimeSettingsParameter::parseAssignment("EKF_PROCESS_NOISE_STD=0", parsed)));
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::INVALID_VALUE), static_cast<int>(RuntimeSettingsParameter::parseAssignment("EKF_SENSOR_NOISE_STD=100.1", parsed)));
+    }
+
+    void test_parse_inactivity_timeout_uint32_boundaries()
+    {
+        Value parsed{Key::BRIGHTNESS, Type::UINT8, 40};
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::VALID), static_cast<int>(RuntimeSettingsParameter::parseAssignment("RUNNING_STATE_INACTIVITY_TIMEOUT_MS=0", parsed)));
+        TEST_ASSERT_EQUAL_UINT32(0, parsed.raw_value);
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(Type::UINT32), static_cast<int>(parsed.type));
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::VALID), static_cast<int>(RuntimeSettingsParameter::parseAssignment("RUNNING_STATE_INACTIVITY_TIMEOUT_MS=3600000", parsed)));
+        TEST_ASSERT_EQUAL_UINT32(3600000, parsed.raw_value);
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::INVALID_VALUE), static_cast<int>(RuntimeSettingsParameter::parseAssignment("RUNNING_STATE_INACTIVITY_TIMEOUT_MS=3600001", parsed)));
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::INVALID_VALUE), static_cast<int>(RuntimeSettingsParameter::parseAssignment("RUNNING_STATE_INACTIVITY_TIMEOUT_MS=4294967296", parsed)));
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::INVALID_VALUE), static_cast<int>(RuntimeSettingsParameter::parseAssignment("RUNNING_STATE_INACTIVITY_TIMEOUT_MS=-1", parsed)));
+    }
+
+    void test_parse_axis_limit_uint16_boundaries()
+    {
+        Value parsed{Key::BRIGHTNESS, Type::UINT8, 40};
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::VALID), static_cast<int>(RuntimeSettingsParameter::parseAssignment("AXIS_LIMIT=1", parsed)));
+        TEST_ASSERT_EQUAL_UINT32(1, parsed.raw_value);
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(Type::UINT16), static_cast<int>(parsed.type));
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::VALID), static_cast<int>(RuntimeSettingsParameter::parseAssignment("AXIS_LIMIT=350", parsed)));
+        TEST_ASSERT_EQUAL_UINT32(350, parsed.raw_value);
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::INVALID_VALUE), static_cast<int>(RuntimeSettingsParameter::parseAssignment("AXIS_LIMIT=0", parsed)));
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::INVALID_VALUE), static_cast<int>(RuntimeSettingsParameter::parseAssignment("AXIS_LIMIT=351", parsed)));
+    }
+
     void test_glow_brightness_range_includes_base()
     {
         TEST_ASSERT_TRUE(RuntimeSettingsParameter::isValidGlowBrightness(0, 40, 255));
@@ -210,10 +276,14 @@ int main()
     RUN_TEST(test_invalid_magic_with_valid_checksum_is_rejected);
     RUN_TEST(test_invalid_glow_brightness_record_is_rejected);
     RUN_TEST(test_invalid_translation_normalization_record_is_rejected);
+    RUN_TEST(test_invalid_deadzone_record_is_rejected);
     RUN_TEST(test_parse_u8_key_value_boundaries);
     RUN_TEST(test_parse_boolean_key_value);
     RUN_TEST(test_parse_rgb24_key_value);
     RUN_TEST(test_parse_translation_normalization_float32);
+    RUN_TEST(test_parse_rotation_postprocessing_and_ekf_float_boundaries);
+    RUN_TEST(test_parse_inactivity_timeout_uint32_boundaries);
+    RUN_TEST(test_parse_axis_limit_uint16_boundaries);
     RUN_TEST(test_glow_brightness_range_includes_base);
     RUN_TEST(test_parse_unknown_key_and_malformed_assignment_without_mutation);
     return UNITY_END();

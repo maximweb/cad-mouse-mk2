@@ -1,5 +1,6 @@
 #include "hid_controller.h"
 
+#include "hid_axis_output.h"
 #include "hid_led_master_report.h"
 #include "runtime_settings.h"
 
@@ -11,8 +12,8 @@ namespace {
 
       HID_COLLECTION(HID_COLLECTION_PHYSICAL),           // COLLECTION (Physical)
       HID_REPORT_ID(0x01)                                // REPORT_ID (1)
-      HID_LOGICAL_MIN_N(-AXIS_LIMIT, 2),                 // LOGICAL_MINIMUM
-      HID_LOGICAL_MAX_N(AXIS_LIMIT, 2),                  // LOGICAL_MAXIMUM
+      HID_LOGICAL_MIN_N(-HID_REPORT_LOGICAL_LIMIT, 2),   // LOGICAL_MINIMUM
+      HID_LOGICAL_MAX_N(HID_REPORT_LOGICAL_LIMIT, 2),    // LOGICAL_MAXIMUM
       HID_USAGE(HID_USAGE_DESKTOP_X),                    // USAGE (X)
       HID_USAGE(HID_USAGE_DESKTOP_Y),                    // USAGE (Y)
       HID_USAGE(HID_USAGE_DESKTOP_Z),                    // USAGE (Z)
@@ -137,7 +138,8 @@ void HIDController::sendReport(float filtered_state[12], uint16_t buttons, bool 
         m_last_sent_time_ms = now; // Update the timestamp of the last sent report
     }
 
-    ReportAxes new_axes = makeReportAxes(filtered_state);
+    const uint16_t axis_limit = RuntimeSettings::instance().snapshot().axis_limit;
+    ReportAxes new_axes = makeReportAxes(filtered_state, axis_limit);
     if (!axesChanged(new_axes, now) && !forceUpdate) {
         return;
     }
@@ -155,18 +157,18 @@ uint32_t HIDController::get_last_report_time_ms()
     return m_last_sent_time_ms;
 }
 
-HIDController::ReportAxes HIDController::makeReportAxes(float filtered_state[12])
+HIDController::ReportAxes HIDController::makeReportAxes(float filtered_state[12], uint16_t axis_limit)
 {
     // Seems like some software prefers
     // y-axis points towards the user
     // z-axis points downwards
     ReportAxes report_axes;
-    report_axes.x = static_cast<int16_t>(filtered_state[0] * AXIS_LIMIT);
-    report_axes.y = static_cast<int16_t>(filtered_state[1] * -AXIS_LIMIT);
-    report_axes.z = static_cast<int16_t>(filtered_state[2] * -AXIS_LIMIT);
-    report_axes.rx = static_cast<int16_t>(filtered_state[3] * AXIS_LIMIT);
-    report_axes.ry = static_cast<int16_t>(filtered_state[4] * -AXIS_LIMIT);
-    report_axes.rz = static_cast<int16_t>(filtered_state[5] * -AXIS_LIMIT);
+    report_axes.x = HIDAxisOutput::scale(filtered_state[0], false, axis_limit);
+    report_axes.y = HIDAxisOutput::scale(filtered_state[1], true, axis_limit);
+    report_axes.z = HIDAxisOutput::scale(filtered_state[2], true, axis_limit);
+    report_axes.rx = HIDAxisOutput::scale(filtered_state[3], false, axis_limit);
+    report_axes.ry = HIDAxisOutput::scale(filtered_state[4], true, axis_limit);
+    report_axes.rz = HIDAxisOutput::scale(filtered_state[5], true, axis_limit);
     return report_axes;
 }
 

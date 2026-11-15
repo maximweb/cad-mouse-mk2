@@ -73,6 +73,20 @@ RuntimeSettings::RuntimeConfig RuntimeSettings::snapshot() const
     return m_config;
 }
 
+bool RuntimeSettings::resetToDefaults()
+{
+    return saveSnapshot(RuntimeConfig{});
+}
+
+bool RuntimeSettings::saveSnapshot(const RuntimeConfig& config)
+{
+    m_config = config;
+    mark_dirty();
+    const bool saved = save();
+    m_save_error_logged = !saved;
+    return saved;
+}
+
 uint8_t RuntimeSettings::ledBrightness() const
 {
     return m_config.led_brightness;
@@ -166,6 +180,45 @@ bool RuntimeSettings::getParameter(RuntimeSettingsParameter::Key key, uint32_t& 
         case RuntimeSettingsParameter::Key::TRANSLATION_Z_MIN:
             value = floatToBits(m_config.normalization_z_min);
             return true;
+        case RuntimeSettingsParameter::Key::ROTATION_X_MAX:
+            value = floatToBits(m_config.normalization_rx_max);
+            return true;
+        case RuntimeSettingsParameter::Key::ROTATION_X_MIN:
+            value = floatToBits(m_config.normalization_rx_min);
+            return true;
+        case RuntimeSettingsParameter::Key::ROTATION_Y_MAX:
+            value = floatToBits(m_config.normalization_ry_max);
+            return true;
+        case RuntimeSettingsParameter::Key::ROTATION_Y_MIN:
+            value = floatToBits(m_config.normalization_ry_min);
+            return true;
+        case RuntimeSettingsParameter::Key::ROTATION_Z_MAX:
+            value = floatToBits(m_config.normalization_rz_max);
+            return true;
+        case RuntimeSettingsParameter::Key::ROTATION_Z_MIN:
+            value = floatToBits(m_config.normalization_rz_min);
+            return true;
+        case RuntimeSettingsParameter::Key::TRANSLATION_DEADZONE:
+            value = floatToBits(m_config.deadzone_translation_threshold);
+            return true;
+        case RuntimeSettingsParameter::Key::ROTATION_DEADZONE:
+            value = floatToBits(m_config.deadzone_rotation_threshold);
+            return true;
+        case RuntimeSettingsParameter::Key::ISOLATION_CURVE_POWER:
+            value = floatToBits(m_config.isolation_power);
+            return true;
+        case RuntimeSettingsParameter::Key::EKF_PROCESS_NOISE:
+            value = floatToBits(m_config.ekf_process_noise_std);
+            return true;
+        case RuntimeSettingsParameter::Key::EKF_SENSOR_NOISE:
+            value = floatToBits(m_config.ekf_sensor_noise_std);
+            return true;
+        case RuntimeSettingsParameter::Key::INACTIVITY_TIMEOUT_MS:
+            value = m_config.running_state_inactivity_timeout_ms;
+            return true;
+        case RuntimeSettingsParameter::Key::AXIS_OUTPUT_LIMIT:
+            value = m_config.axis_limit;
+            return true;
     }
     return false;
 }
@@ -176,7 +229,13 @@ RuntimeSettings::SetResult RuntimeSettings::setParameter(RuntimeSettingsParamete
     if ((value_type == RuntimeSettingsParameter::Type::BOOLEAN && value > 1) || (value_type == RuntimeSettingsParameter::Type::UINT8 && value > UINT8_MAX) || (value_type == RuntimeSettingsParameter::Type::RGB24 && value > 0xFFFFFF)) {
         return SetResult::INVALID_VALUE;
     }
-    if (value_type == RuntimeSettingsParameter::Type::FLOAT32 && !RuntimeSettingsParameter::isValidTranslationNormalization(floatFromBits(value))) {
+    if (value_type == RuntimeSettingsParameter::Type::FLOAT32 && !RuntimeSettingsParameter::isValidFloatParameter(key, floatFromBits(value))) {
+        return SetResult::INVALID_VALUE;
+    }
+    if (value_type == RuntimeSettingsParameter::Type::UINT32 && !RuntimeSettingsParameter::isValidUint32Parameter(key, value)) {
+        return SetResult::INVALID_VALUE;
+    }
+    if (value_type == RuntimeSettingsParameter::Type::UINT16 && !RuntimeSettingsParameter::isValidUint16Parameter(key, static_cast<uint16_t>(value))) {
         return SetResult::INVALID_VALUE;
     }
 
@@ -226,6 +285,45 @@ RuntimeSettings::SetResult RuntimeSettings::setParameter(RuntimeSettingsParamete
             break;
         case RuntimeSettingsParameter::Key::TRANSLATION_Z_MIN:
             candidate.normalization_z_min = floatFromBits(value);
+            break;
+        case RuntimeSettingsParameter::Key::ROTATION_X_MAX:
+            candidate.normalization_rx_max = floatFromBits(value);
+            break;
+        case RuntimeSettingsParameter::Key::ROTATION_X_MIN:
+            candidate.normalization_rx_min = floatFromBits(value);
+            break;
+        case RuntimeSettingsParameter::Key::ROTATION_Y_MAX:
+            candidate.normalization_ry_max = floatFromBits(value);
+            break;
+        case RuntimeSettingsParameter::Key::ROTATION_Y_MIN:
+            candidate.normalization_ry_min = floatFromBits(value);
+            break;
+        case RuntimeSettingsParameter::Key::ROTATION_Z_MAX:
+            candidate.normalization_rz_max = floatFromBits(value);
+            break;
+        case RuntimeSettingsParameter::Key::ROTATION_Z_MIN:
+            candidate.normalization_rz_min = floatFromBits(value);
+            break;
+        case RuntimeSettingsParameter::Key::TRANSLATION_DEADZONE:
+            candidate.deadzone_translation_threshold = floatFromBits(value);
+            break;
+        case RuntimeSettingsParameter::Key::ROTATION_DEADZONE:
+            candidate.deadzone_rotation_threshold = floatFromBits(value);
+            break;
+        case RuntimeSettingsParameter::Key::ISOLATION_CURVE_POWER:
+            candidate.isolation_power = floatFromBits(value);
+            break;
+        case RuntimeSettingsParameter::Key::EKF_PROCESS_NOISE:
+            candidate.ekf_process_noise_std = floatFromBits(value);
+            break;
+        case RuntimeSettingsParameter::Key::EKF_SENSOR_NOISE:
+            candidate.ekf_sensor_noise_std = floatFromBits(value);
+            break;
+        case RuntimeSettingsParameter::Key::INACTIVITY_TIMEOUT_MS:
+            candidate.running_state_inactivity_timeout_ms = value;
+            break;
+        case RuntimeSettingsParameter::Key::AXIS_OUTPUT_LIMIT:
+            candidate.axis_limit = static_cast<uint16_t>(value);
             break;
         default:
             return SetResult::UNKNOWN_KEY;
@@ -285,6 +383,19 @@ bool RuntimeSettings::load()
     m_config.normalization_y_min = values.normalization_y_min;
     m_config.normalization_z_max = values.normalization_z_max;
     m_config.normalization_z_min = values.normalization_z_min;
+    m_config.normalization_rx_max = values.normalization_rx_max;
+    m_config.normalization_rx_min = values.normalization_rx_min;
+    m_config.normalization_ry_max = values.normalization_ry_max;
+    m_config.normalization_ry_min = values.normalization_ry_min;
+    m_config.normalization_rz_max = values.normalization_rz_max;
+    m_config.normalization_rz_min = values.normalization_rz_min;
+    m_config.deadzone_translation_threshold = values.deadzone_translation_threshold;
+    m_config.deadzone_rotation_threshold = values.deadzone_rotation_threshold;
+    m_config.isolation_power = values.isolation_power;
+    m_config.ekf_process_noise_std = values.ekf_process_noise_std;
+    m_config.ekf_sensor_noise_std = values.ekf_sensor_noise_std;
+    m_config.running_state_inactivity_timeout_ms = values.inactivity_timeout_ms;
+    m_config.axis_limit = values.axis_limit;
     return true;
 }
 
@@ -295,7 +406,7 @@ bool RuntimeSettings::save()
     }
 
     uint8_t data[SETTINGS_FILE_SIZE]{};
-    const RuntimeSettingsRecord::Values values{m_config.led_brightness, m_config.input_glow_enabled, m_config.led_master_enabled, m_config.led_status_dim_brightness, m_config.led_running_color, m_config.led_running_without_calibration_color, m_config.led_input_glow_color, m_config.led_input_glow_min_brightness, m_config.led_input_glow_max_brightness, m_config.normalization_x_max, m_config.normalization_x_min, m_config.normalization_y_max, m_config.normalization_y_min, m_config.normalization_z_max, m_config.normalization_z_min};
+    const RuntimeSettingsRecord::Values values{m_config.led_brightness, m_config.input_glow_enabled, m_config.led_master_enabled, m_config.led_status_dim_brightness, m_config.led_running_color, m_config.led_running_without_calibration_color, m_config.led_input_glow_color, m_config.led_input_glow_min_brightness, m_config.led_input_glow_max_brightness, m_config.normalization_x_max, m_config.normalization_x_min, m_config.normalization_y_max, m_config.normalization_y_min, m_config.normalization_z_max, m_config.normalization_z_min, m_config.normalization_rx_max, m_config.normalization_rx_min, m_config.normalization_ry_max, m_config.normalization_ry_min, m_config.normalization_rz_max, m_config.normalization_rz_min, m_config.deadzone_translation_threshold, m_config.deadzone_rotation_threshold, m_config.isolation_power, m_config.ekf_process_noise_std, m_config.ekf_sensor_noise_std, m_config.running_state_inactivity_timeout_ms, m_config.axis_limit};
     if (!RuntimeSettingsRecord::encode(values, data, sizeof(data))) {
         return false;
     }

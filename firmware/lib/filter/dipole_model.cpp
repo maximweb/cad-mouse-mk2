@@ -8,14 +8,14 @@
 #define DIPOLE_LOG_PRINTLN(...) Serial.println(__VA_ARGS__)
 #define DIPOLE_LOG_PRINTF(...) Serial.printf(__VA_ARGS__)
 #else
-#define DIPOLE_LOG_PRINT(...) \
-    do {                    \
+#define DIPOLE_LOG_PRINT(...)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          \
+    do {                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               \
     } while (0)
-#define DIPOLE_LOG_PRINTLN(...) \
-    do {                      \
+#define DIPOLE_LOG_PRINTLN(...)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        \
+    do {                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               \
     } while (0)
-#define DIPOLE_LOG_PRINTF(...) \
-    do {                     \
+#define DIPOLE_LOG_PRINTF(...)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         \
+    do {                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               \
     } while (0)
 #endif
 
@@ -55,6 +55,18 @@ void DipoleModel::get_offsets(float offsets[6])
     for (int i = 0; i < 6; ++i) {
         offsets[i] = m_offsets[i];
     }
+}
+
+void DipoleModel::reset_to_defaults()
+{
+    float magnetic_moments[3] = {
+      DIPOLE_MODEL_MAGNETIC_MOMENT_DEFAULT,
+      DIPOLE_MODEL_MAGNETIC_MOMENT_DEFAULT,
+      DIPOLE_MODEL_MAGNETIC_MOMENT_DEFAULT,
+    };
+    float offsets[6] = {0.0f};
+    set_magnetic_moments(magnetic_moments);
+    set_offsets(offsets);
 }
 
 void DipoleModel::get_expected_readings(float x, float y, float z, float rx, float ry, float rz, float readings[9])

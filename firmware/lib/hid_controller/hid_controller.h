@@ -33,7 +33,7 @@ private:
     ReportAxes m_report_axes;
     ReportButtons m_report_buttons;
 
-    ReportAxes makeReportAxes(float filtered_state[12]);
+    ReportAxes makeReportAxes(float filtered_state[12], uint16_t axis_limit);
     ReportButtons makeReportButtons(uint16_t buttons);
 
     bool axesChanged(const ReportAxes& new_axes, const uint32_t now);

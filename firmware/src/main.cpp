@@ -312,9 +312,25 @@ void loop()
             if (sensor_status == HALL_STATUS_OK) {
                 PERFORMANCE_BEGIN(0, PerformanceProfiler::Section::CORE0_HANDOVER);
                 const RuntimeSettings::RuntimeConfig settings = RuntimeSettings::instance().snapshot();
-                const float translation_limits_max[3] = {settings.normalization_x_max, settings.normalization_y_max, settings.normalization_z_max};
-                const float translation_limits_min[3] = {settings.normalization_x_min, settings.normalization_y_min, settings.normalization_z_min};
-                CoreMailbox::publishRaw(rawSensorData, micros(), translation_limits_max, translation_limits_min);
+                RuntimeFilterConfig filter_config{};
+                filter_config.translation_limits_max[0] = settings.normalization_x_max;
+                filter_config.translation_limits_max[1] = settings.normalization_y_max;
+                filter_config.translation_limits_max[2] = settings.normalization_z_max;
+                filter_config.translation_limits_min[0] = settings.normalization_x_min;
+                filter_config.translation_limits_min[1] = settings.normalization_y_min;
+                filter_config.translation_limits_min[2] = settings.normalization_z_min;
+                filter_config.rotation_limits_max[0] = settings.normalization_rx_max;
+                filter_config.rotation_limits_max[1] = settings.normalization_ry_max;
+                filter_config.rotation_limits_max[2] = settings.normalization_rz_max;
+                filter_config.rotation_limits_min[0] = settings.normalization_rx_min;
+                filter_config.rotation_limits_min[1] = settings.normalization_ry_min;
+                filter_config.rotation_limits_min[2] = settings.normalization_rz_min;
+                filter_config.translation_deadzone_threshold = settings.deadzone_translation_threshold;
+                filter_config.rotation_deadzone_threshold = settings.deadzone_rotation_threshold;
+                filter_config.isolation_power = settings.isolation_power;
+                filter_config.ekf_process_noise_std = settings.ekf_process_noise_std;
+                filter_config.ekf_sensor_noise_std = settings.ekf_sensor_noise_std;
+                CoreMailbox::publishRaw(rawSensorData, micros(), filter_config);
                 PERFORMANCE_END(0, PerformanceProfiler::Section::CORE0_HANDOVER);
             }
 
@@ -324,7 +340,9 @@ void loop()
             }
 
             const bool wake_grace_active = sleepController.wakeGraceActive(now);
-            if (!wake_grace_active && now - hidController.get_last_report_time_ms() > RUNNING_STATE_INACTIVITY_TIMEOUT_MS) {
+            const uint32_t inactivity_timeout_ms = RuntimeSettings::instance().snapshot().running_state_inactivity_timeout_ms;
+            const uint32_t idle_time_ms = now - hidController.get_last_report_time_ms();
+            if (!wake_grace_active && inactivity_timeout_ms > 0 && idle_time_ms > inactivity_timeout_ms) {
                 // Transition to SLEEP on inactivity.
                 // We can infer inactivity by checking time last HID report was sent
                 // as we only send HID on changes in axes or buttons.
@@ -343,7 +361,8 @@ void loop()
 
         case StateMachine::State::SLEEP: {
             CoreMailbox::setCore1Sleeping(true);
-            const bool host_activity_recent = sleepController.wakeGraceActive(now) || now - hidController.get_last_report_time_ms() <= RUNNING_STATE_INACTIVITY_TIMEOUT_MS;
+            const uint32_t inactivity_timeout_ms = RuntimeSettings::instance().snapshot().running_state_inactivity_timeout_ms;
+            const bool host_activity_recent = sleepController.wakeGraceActive(now) || inactivity_timeout_ms == 0 || now - hidController.get_last_report_time_ms() <= inactivity_timeout_ms;
             const SleepController::Result sleep_result = sleepController.update(now, host_activity_recent, hallController, ledController);
 
             if (sleep_result == SleepController::Result::SENSOR_TIMEOUT) {
@@ -470,12 +489,13 @@ void loop1()
         for (int i = 0; i < 9; ++i) {
             local_raw[i] = local_sample.values[i];
         }
+        ekf.setNoise(local_sample.filter_config.ekf_process_noise_std, local_sample.filter_config.ekf_sensor_noise_std);
         ekf.update(local_raw, dipoleModel);
 
         float estimated_state_first[12];
         float deadzone_normalized_state_first[12];
         ekf.get_state(estimated_state_first);
-        Normalization::apply_normalization_deadzone_isolation(estimated_state_first, deadzone_normalized_state_first, local_sample.translation_limits_max, local_sample.translation_limits_min);
+        Normalization::apply_normalization_deadzone_isolation(estimated_state_first, deadzone_normalized_state_first, local_sample.filter_config);
         CoreMailbox::publishFiltered(deadzone_normalized_state_first, 0.0f);
         return;
     }
@@ -498,6 +518,7 @@ void loop1()
     }
 
     // Step the Kalman Filter math engine forward
+    ekf.setNoise(local_sample.filter_config.ekf_process_noise_std, local_sample.filter_config.ekf_sensor_noise_std);
     PERFORMANCE_BEGIN(1, PerformanceProfiler::Section::CORE1_PREDICT);
     ekf.predict(dt);
     PERFORMANCE_END(1, PerformanceProfiler::Section::CORE1_PREDICT);
@@ -517,7 +538,7 @@ void loop1()
     // - applies curved isolation over all 6 DoF combined (power law + renormalization) and applies same factor to velocities
     float deadzone_normalized_state[12];
     PERFORMANCE_BEGIN(1, PerformanceProfiler::Section::CORE1_NORMALIZATION);
-    Normalization::apply_normalization_deadzone_isolation(estimated_state, deadzone_normalized_state, local_sample.translation_limits_max, local_sample.translation_limits_min);
+    Normalization::apply_normalization_deadzone_isolation(estimated_state, deadzone_normalized_state, local_sample.filter_config);
     PERFORMANCE_END(1, PerformanceProfiler::Section::CORE1_NORMALIZATION);
 
     CoreMailbox::publishFiltered(deadzone_normalized_state, dt);
