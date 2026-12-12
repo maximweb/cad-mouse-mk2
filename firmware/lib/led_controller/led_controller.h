@@ -136,7 +136,7 @@ private:
 
     // Individual mode functions
     void update_solid();
-    void update_input(float direction_x, float direction_y, float direction_z, float direction_rz);
+    void update_input(float input_x, float input_y, float input_z, float input_rx, float input_ry, float input_rz);
     void update_blinking();
     void update_pulse();
     uint8_t first_spinner_LED(bool clockwise);

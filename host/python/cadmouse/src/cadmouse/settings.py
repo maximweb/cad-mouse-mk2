@@ -15,11 +15,17 @@ from .transport import ProtocolError, exchange
 PARAMETER_TYPES = {
     "LED_BRIGHTNESS": "u8",
     "LED_USE_INPUT_GLOW_EFFECT": "bool",
+    "LED_INPUT_GLOW_USE_AXIS_COLORS": "bool",
     "LED_MASTER_ENABLED": "bool",
     "LED_STATUS_DIM_BRIGHTNESS": "u8",
     "LED_RUNNING_COLOR": "rgb24",
     "LED_RUNNING_WITHOUT_CALIBRATION_COLOR": "rgb24",
     "LED_INPUT_GLOW_COLOR": "rgb24",
+    **{
+        f"LED_INPUT_GLOW_{axis}_{direction}_COLOR": "rgb24"
+        for axis in ("X", "Y", "Z", "RX", "RY", "RZ")
+        for direction in ("POS", "NEG")
+    },
     "LED_INPUT_GLOW_MIN_BRIGHTNESS": "u8",
     "LED_INPUT_GLOW_MAX_BRIGHTNESS": "u8",
     "NORMALIZATION_X_MAX": "float",

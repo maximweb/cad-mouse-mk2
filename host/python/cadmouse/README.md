@@ -67,6 +67,40 @@ the first write. Default paths are:
 Commands report whether LittleFS, calibration, and settings were changed or
 persisted.
 
+## Updating firmware with saved settings
+
+Firmware, the Python CLI/library, and the dashboard are updated in lockstep.
+Incompatible saved-settings formats are not automatically migrated. When
+changing firmware or the runtime-settings format, preserve and reapply settings
+manually:
+
+1. Before updating a device that already has persistent settings, export them:
+
+   ```sh
+   cadmouse export settings-before-update.json
+   ```
+
+2. Update the firmware, CLI, and dashboard. Then create a settings record using
+   the new defaults and export a template in the current JSON format:
+
+   ```sh
+   cadmouse maintenance reset-runtime-defaults
+   cadmouse export settings-template.json
+   ```
+
+3. Copy the desired values from the backup into the new template, then apply it:
+
+   ```sh
+   cadmouse apply settings-template.json
+   ```
+
+For firmware from before runtime settings were persisted, first copy any desired
+values from `firmware/include/config.h` manually. After updating, follow steps
+2–3 to transfer those values into a current-format settings file.
+
+`reset-runtime-defaults` preserves calibration. Do not use `factory-reset` for
+a settings-format update unless you also intend to erase calibration.
+
 ## Python library
 
 Import `cadmouse` from an installed package or its source directory. Library

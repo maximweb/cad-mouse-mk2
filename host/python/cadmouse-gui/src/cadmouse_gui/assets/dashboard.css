@@ -246,6 +246,159 @@ body:has(#dashboard.theme-dark) {
     display: block;
 }
 
+#dashboard .settings-group-fields.led-settings-fields {
+    display: block;
+}
+
+#dashboard .led-hierarchy-section {
+    padding: 0.85rem;
+    border: 1px solid var(--border);
+    border-radius: 0.4rem;
+    background: var(--surface);
+}
+
+#dashboard .led-hierarchy-section + .led-hierarchy-section {
+    margin-top: 0.85rem;
+}
+
+#dashboard .led-hierarchy-section h3 {
+    margin: 0 0 0.65rem;
+    font-size: 1rem;
+    font-weight: 650;
+}
+
+#dashboard .led-output-controls,
+#dashboard .led-running-colors,
+#dashboard .led-glow-controls {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 0.75rem 1rem;
+}
+
+#dashboard .led-glow-brightness {
+    margin-top: 0.75rem;
+}
+
+#dashboard .led-glow-brightness h4 {
+    margin: 0 0 0.45rem;
+    font-size: 0.9rem;
+    font-weight: 600;
+}
+
+#dashboard .led-glow-brightness-controls {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem 1rem;
+}
+
+#dashboard .led-output-controls .dash-input-container,
+#dashboard .led-glow-brightness-controls .dash-input-container {
+    width: 7rem;
+    max-width: 7rem;
+}
+
+#dashboard .led-running-colors,
+#dashboard .led-glow-colors {
+    margin-top: 0.9rem;
+    padding-top: 0.8rem;
+    border-top: 1px solid var(--border);
+}
+
+#dashboard .led-running-colors h4,
+#dashboard .led-glow-colors h4 {
+    margin: 0 0 0.55rem;
+    font-size: 0.95rem;
+    font-weight: 600;
+}
+
+#dashboard .led-glow-section {
+    border-left: 3px solid var(--accent);
+}
+
+#dashboard .led-glow-colors > p {
+    margin: 0 0 0.65rem;
+    color: var(--muted);
+}
+
+#dashboard .color-mode-toggle label {
+    min-width: 7rem;
+}
+
+#dashboard .led-color-options {
+    display: grid;
+    gap: 0.75rem;
+    margin-top: 0.8rem;
+}
+
+#dashboard .led-color-option {
+    min-width: 0;
+    padding: 0.7rem;
+    border: 1px solid var(--border);
+    border-radius: 0.35rem;
+}
+
+#dashboard .led-color-option h5 {
+    margin: 0 0 0.6rem;
+    font-size: 0.9rem;
+    font-weight: 600;
+}
+
+#dashboard .led-axis-palette-groups {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.9rem;
+}
+
+#dashboard .led-axis-palette-group {
+    min-width: 0;
+}
+
+#dashboard .led-axis-palette-group h4 {
+    margin: 0 0 0.4rem;
+    font-size: 0.88rem;
+    font-weight: 600;
+}
+
+#dashboard .led-axis-color-table {
+    width: 100%;
+    table-layout: fixed;
+    border-collapse: collapse;
+}
+
+#dashboard .led-axis-color-table th,
+#dashboard .led-axis-color-table td {
+    padding: 0.3rem 0.2rem;
+    border-bottom: 1px solid var(--border);
+    text-align: center;
+}
+
+#dashboard .led-axis-color-table th:first-child {
+    width: 3rem;
+    text-align: left;
+}
+
+#dashboard .led-axis-color-table thead th {
+    color: var(--muted);
+    font-size: 0.78rem;
+    font-weight: 600;
+}
+
+#dashboard .led-palette-control {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.25rem;
+}
+
+#dashboard .led-palette-input-label {
+    display: inline-flex;
+    margin: 0;
+}
+
+#dashboard .led-palette-control .setting-help {
+    flex: 0 0 auto;
+}
+
 #dashboard .normalization-groups {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -707,6 +860,10 @@ body:has(#dashboard.theme-dark) {
     }
 
     #dashboard .normalization-groups {
+        grid-template-columns: 1fr;
+    }
+
+    #dashboard .led-axis-palette-groups {
         grid-template-columns: 1fr;
     }
 

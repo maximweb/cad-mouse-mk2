@@ -35,6 +35,19 @@
 // Input glow effect during normal running
 #define LED_USE_INPUT_GLOW_EFFECT true    // Set false to disable LED input glow effect
 #define LED_INPUT_GLOW_COLOR 0x00FFFF     // Cyan
+#define LED_INPUT_GLOW_USE_AXIS_COLORS false
+#define LED_INPUT_GLOW_X_POS_COLOR 0xB25959  // Muted rose red
+#define LED_INPUT_GLOW_X_NEG_COLOR 0x59B2B2  // Muted teal
+#define LED_INPUT_GLOW_Y_POS_COLOR 0xB28559  // Muted ochre
+#define LED_INPUT_GLOW_Y_NEG_COLOR 0x5985B2  // Muted blue
+#define LED_INPUT_GLOW_Z_POS_COLOR 0xB2B259  // Muted olive
+#define LED_INPUT_GLOW_Z_NEG_COLOR 0x5959B2  // Muted indigo
+#define LED_INPUT_GLOW_RX_POS_COLOR 0x85B259 // Muted yellow-green
+#define LED_INPUT_GLOW_RX_NEG_COLOR 0x8559B2 // Muted violet
+#define LED_INPUT_GLOW_RY_POS_COLOR 0x59B259 // Muted green
+#define LED_INPUT_GLOW_RY_NEG_COLOR 0xB259B2 // Muted magenta
+#define LED_INPUT_GLOW_RZ_POS_COLOR 0x59B285 // Muted sea green
+#define LED_INPUT_GLOW_RZ_NEG_COLOR 0xB25985 // Muted rose
 #define LED_INPUT_GLOW_MIN_BRIGHTNESS 10  // 0..255; floor for input glow, must be <= LED_BRIGHTNESS and MAX
 #define LED_INPUT_GLOW_MAX_BRIGHTNESS 255 // 0..255; peak input-glow brightness, must be >= LED_BRIGHTNESS and MIN
 

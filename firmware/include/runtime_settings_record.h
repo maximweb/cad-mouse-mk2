@@ -8,9 +8,9 @@
 
 namespace RuntimeSettingsRecord {
     constexpr uint8_t MAGIC[3] = {'C', 'M', 'S'};
-    constexpr uint8_t VERSION = 8;
-    constexpr uint8_t PAYLOAD_SIZE = 89;
-    constexpr size_t FILE_SIZE = 95;
+    constexpr uint8_t VERSION = 1;
+    constexpr uint8_t PAYLOAD_SIZE = 126;
+    constexpr size_t FILE_SIZE = 132;
 
     static_assert(sizeof(float) == sizeof(uint32_t), "Runtime settings require 32-bit floats");
 
@@ -53,6 +53,8 @@ namespace RuntimeSettingsRecord {
         float ekf_sensor_noise_std;
         uint32_t inactivity_timeout_ms;
         uint16_t axis_limit;
+        bool input_glow_use_axis_colors;
+        uint32_t led_input_glow_axis_colors[12];
     };
 
     inline bool isValidMotionSettings(const Values& values)
@@ -130,7 +132,7 @@ namespace RuntimeSettingsRecord {
         if (data[4] != PAYLOAD_SIZE) {
             return DecodeResult::INVALID_PAYLOAD_SIZE;
         }
-        if (data[6] > 1 || data[7] > 1 || data[18] > data[5] || data[5] > data[19]) {
+        if (data[6] > 1 || data[7] > 1 || data[18] > data[5] || data[5] > data[19] || data[94] > 1) {
             return DecodeResult::INVALID_VALUE;
         }
         if (checksum(data, FILE_SIZE - 1) != data[FILE_SIZE - 1]) {
@@ -138,7 +140,21 @@ namespace RuntimeSettingsRecord {
         }
 
         const Values decoded{
-          data[5], data[6] != 0, data[7] != 0, data[8], static_cast<uint32_t>(data[9] << 16 | data[10] << 8 | data[11]), static_cast<uint32_t>(data[12] << 16 | data[13] << 8 | data[14]), static_cast<uint32_t>(data[15] << 16 | data[16] << 8 | data[17]), data[18], data[19], decodeFloat32(&data[20]), decodeFloat32(&data[24]), decodeFloat32(&data[28]), decodeFloat32(&data[32]), decodeFloat32(&data[36]), decodeFloat32(&data[40]), decodeFloat32(&data[44]), decodeFloat32(&data[48]), decodeFloat32(&data[52]), decodeFloat32(&data[56]), decodeFloat32(&data[60]), decodeFloat32(&data[64]), decodeFloat32(&data[68]), decodeFloat32(&data[72]), decodeFloat32(&data[76]), decodeFloat32(&data[80]), decodeFloat32(&data[84]), decodeUint32(&data[88]), decodeUint16(&data[92]),
+          data[5], data[6] != 0, data[7] != 0, data[8], static_cast<uint32_t>(data[9] << 16 | data[10] << 8 | data[11]), static_cast<uint32_t>(data[12] << 16 | data[13] << 8 | data[14]), static_cast<uint32_t>(data[15] << 16 | data[16] << 8 | data[17]), data[18], data[19], decodeFloat32(&data[20]), decodeFloat32(&data[24]), decodeFloat32(&data[28]), decodeFloat32(&data[32]), decodeFloat32(&data[36]), decodeFloat32(&data[40]), decodeFloat32(&data[44]), decodeFloat32(&data[48]), decodeFloat32(&data[52]), decodeFloat32(&data[56]), decodeFloat32(&data[60]), decodeFloat32(&data[64]), decodeFloat32(&data[68]), decodeFloat32(&data[72]), decodeFloat32(&data[76]), decodeFloat32(&data[80]), decodeFloat32(&data[84]), decodeUint32(&data[88]), decodeUint16(&data[92]), data[94] != 0,
+          {
+            static_cast<uint32_t>(data[95] << 16 | data[96] << 8 | data[97]),
+            static_cast<uint32_t>(data[98] << 16 | data[99] << 8 | data[100]),
+            static_cast<uint32_t>(data[101] << 16 | data[102] << 8 | data[103]),
+            static_cast<uint32_t>(data[104] << 16 | data[105] << 8 | data[106]),
+            static_cast<uint32_t>(data[107] << 16 | data[108] << 8 | data[109]),
+            static_cast<uint32_t>(data[110] << 16 | data[111] << 8 | data[112]),
+            static_cast<uint32_t>(data[113] << 16 | data[114] << 8 | data[115]),
+            static_cast<uint32_t>(data[116] << 16 | data[117] << 8 | data[118]),
+            static_cast<uint32_t>(data[119] << 16 | data[120] << 8 | data[121]),
+            static_cast<uint32_t>(data[122] << 16 | data[123] << 8 | data[124]),
+            static_cast<uint32_t>(data[125] << 16 | data[126] << 8 | data[127]),
+            static_cast<uint32_t>(data[128] << 16 | data[129] << 8 | data[130]),
+          },
         };
         if (!isValidMotionSettings(decoded) || !RuntimeSettingsParameter::isValidUint32Parameter(RuntimeSettingsParameter::Key::INACTIVITY_TIMEOUT_MS, decoded.inactivity_timeout_ms) || !RuntimeSettingsParameter::isValidUint16Parameter(RuntimeSettingsParameter::Key::AXIS_OUTPUT_LIMIT, decoded.axis_limit)) {
             return DecodeResult::INVALID_VALUE;
@@ -151,6 +167,11 @@ namespace RuntimeSettingsRecord {
     {
         if (data == nullptr || capacity < FILE_SIZE || values.led_running_color > 0xFFFFFF || values.led_running_without_calibration_color > 0xFFFFFF || values.led_input_glow_color > 0xFFFFFF || values.led_input_glow_min_brightness > values.led_brightness || values.led_brightness > values.led_input_glow_max_brightness || !isValidMotionSettings(values) || !RuntimeSettingsParameter::isValidUint32Parameter(RuntimeSettingsParameter::Key::INACTIVITY_TIMEOUT_MS, values.inactivity_timeout_ms) || !RuntimeSettingsParameter::isValidUint16Parameter(RuntimeSettingsParameter::Key::AXIS_OUTPUT_LIMIT, values.axis_limit)) {
             return false;
+        }
+        for (uint8_t i = 0; i < 12; ++i) {
+            if (values.led_input_glow_axis_colors[i] > 0xFFFFFF) {
+                return false;
+            }
         }
 
         data[0] = MAGIC[0];
@@ -192,7 +213,15 @@ namespace RuntimeSettingsRecord {
         encodeFloat32(values.ekf_sensor_noise_std, &data[84]);
         encodeUint32(values.inactivity_timeout_ms, &data[88]);
         encodeUint16(values.axis_limit, &data[92]);
-        data[94] = checksum(data, FILE_SIZE - 1);
+        data[94] = values.input_glow_use_axis_colors ? 1 : 0;
+        for (uint8_t i = 0; i < 12; ++i) {
+            const uint32_t color = values.led_input_glow_axis_colors[i];
+            const size_t offset = 95 + static_cast<size_t>(i) * 3;
+            data[offset] = static_cast<uint8_t>(color >> 16);
+            data[offset + 1] = static_cast<uint8_t>(color >> 8);
+            data[offset + 2] = static_cast<uint8_t>(color);
+        }
+        data[FILE_SIZE - 1] = checksum(data, FILE_SIZE - 1);
         return true;
     }
 }

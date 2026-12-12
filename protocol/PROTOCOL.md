@@ -14,10 +14,11 @@ selecting the other port for PlatformIO upload.
 | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `HELLO`                                             | `OK PROTOCOL_VERSION=1`                                                                                                          |
 | `IDENTIFY`                                          | `OK DEVICE=CADMOUSE_MK2 PROTOCOL_VERSION=1`                                                                                      |
-| `GET_SETTINGS`                                      | `OK LED_BRIGHTNESS=40 LED_USE_INPUT_GLOW_EFFECT=1 LED_MASTER_ENABLED=1 LED_STATUS_DIM_BRIGHTNESS=8 LED_RUNNING_COLOR=FFFFFF ...` |
+| `GET_SETTINGS`                                      | `OK LED_BRIGHTNESS=40 LED_USE_INPUT_GLOW_EFFECT=1 LED_INPUT_GLOW_USE_AXIS_COLORS=0 LED_MASTER_ENABLED=1 LED_STATUS_DIM_BRIGHTNESS=8 LED_RUNNING_COLOR=FFFFFF ...` |
 | `GET_PARAMETER LED_BRIGHTNESS`                      | `OK LED_BRIGHTNESS=40`                                                                                                           |
 | `SET_PARAMETER LED_BRIGHTNESS=40`                   | `OK LED_BRIGHTNESS=40`                                                                                                           |
 | `GET_PARAMETER LED_INPUT_GLOW_COLOR`                | `OK LED_INPUT_GLOW_COLOR=00FFFF`                                                                                                 |
+| `GET_PARAMETER LED_INPUT_GLOW_X_POS_COLOR`           | `OK LED_INPUT_GLOW_X_POS_COLOR=B25959`                                                                                           |
 | `SET_PARAMETER LED_RUNNING_COLOR=FFFFFF`            | `OK LED_RUNNING_COLOR=FFFFFF`                                                                                                    |
 | `GET_PARAMETER NORMALIZATION_X_MAX`                 | `OK NORMALIZATION_X_MAX=1.700000`                                                                                                |
 | `SET_PARAMETER NORMALIZATION_X_MAX=2.75`            | `OK NORMALIZATION_X_MAX=2.750000`                                                                                                |
@@ -44,13 +45,34 @@ are synchronously persisted in the versioned, checksummed LittleFS record; `ERR 
 means the value changed in RAM but could not be persisted. `GET_SETTINGS` is a named snapshot, not
 a numeric legacy protocol. The CDC text format is independent of the binary LittleFS format.
 Glow brightness must satisfy `LED_INPUT_GLOW_MIN_BRIGHTNESS <= LED_BRIGHTNESS <= LED_INPUT_GLOW_MAX_BRIGHTNESS`; invalid changes are rejected without applying or saving them.
+`LED_INPUT_GLOW_USE_AXIS_COLORS` selects the legacy single glow color (`0`,
+default) or the signed-axis palette (`1`). In axis mode, simultaneous
+contributions are always blended by their per-pixel weights. The single glow
+color and axis palette are stored independently. Fresh and reset defaults use
+the muted palette defined in [config.h](../firmware/include/config.h).
+
+- X: `LED_INPUT_GLOW_X_POS_COLOR`, `LED_INPUT_GLOW_X_NEG_COLOR`
+- Y: `LED_INPUT_GLOW_Y_POS_COLOR`, `LED_INPUT_GLOW_Y_NEG_COLOR`
+- Z: `LED_INPUT_GLOW_Z_POS_COLOR`, `LED_INPUT_GLOW_Z_NEG_COLOR`
+- RX: `LED_INPUT_GLOW_RX_POS_COLOR`, `LED_INPUT_GLOW_RX_NEG_COLOR`
+- RY: `LED_INPUT_GLOW_RY_POS_COLOR`, `LED_INPUT_GLOW_RY_NEG_COLOR`
+- RZ: `LED_INPUT_GLOW_RZ_POS_COLOR`, `LED_INPUT_GLOW_RZ_NEG_COLOR`
 Translation limits accept `0.1..100.0` mm; rotation limits accept `0.1..180.0` degrees. Deadzone
 thresholds accept `0..0.95`, isolation power accepts `0.5`, `1`, `2`, or `3`, and both EKF noise
-standard deviations accept values in `(0, 100]`. The v8 LittleFS record stores the full motion
-configuration in 95 bytes (89-byte payload); older versions remain incompatible and are
-preserved without conversion or overwrite. `RUNNING_STATE_INACTIVITY_TIMEOUT_MS` accepts
+standard deviations accept values in `(0, 100]`. The current LittleFS settings record is version 1
+and stores 126 payload bytes in a 132-byte file. Incompatible records are not automatically
+migrated; see the [Python CLI README](../host/python/cadmouse/README.md) for the manual update
+procedure. `RUNNING_STATE_INACTIVITY_TIMEOUT_MS` accepts
 `0..3600000` ms, where zero disables inactivity sleep. `AXIS_LIMIT` accepts `1..350` and clamps
 the HID report values while the descriptor remains fixed at `[-350, +350]`.
+
+## HID LED Master Control
+
+HID Output Report 4 controls the same persisted LED master setting as
+`LED_MASTER_ENABLED` on the Settings CLI. The report contains one byte: `0`
+disables the master output and `1` enables it. When disabled, running colors
+and input glow are suppressed; status indications and temporary animations use
+`LED_STATUS_DIM_BRIGHTNESS`.
 
 The diagnostic snapshots are read-only and do not initiate sensor reads or wake the device.
 `GET_SENSOR_DATA` returns the last complete nine-value sample submitted for filtering, in mT,

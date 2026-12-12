@@ -8,11 +8,24 @@ namespace RuntimeSettingsParameter {
     enum class Key : uint8_t {
         BRIGHTNESS,
         INPUT_GLOW_EFFECT,
+        INPUT_GLOW_USE_AXIS_COLORS,
         MASTER_ENABLED,
         STATUS_DIM_BRIGHTNESS,
         RUNNING_COLOR,
         RUNNING_WITHOUT_CALIBRATION_COLOR,
         INPUT_GLOW_COLOR,
+        INPUT_GLOW_X_POS_COLOR,
+        INPUT_GLOW_X_NEG_COLOR,
+        INPUT_GLOW_Y_POS_COLOR,
+        INPUT_GLOW_Y_NEG_COLOR,
+        INPUT_GLOW_Z_POS_COLOR,
+        INPUT_GLOW_Z_NEG_COLOR,
+        INPUT_GLOW_RX_POS_COLOR,
+        INPUT_GLOW_RX_NEG_COLOR,
+        INPUT_GLOW_RY_POS_COLOR,
+        INPUT_GLOW_RY_NEG_COLOR,
+        INPUT_GLOW_RZ_POS_COLOR,
+        INPUT_GLOW_RZ_NEG_COLOR,
         INPUT_GLOW_MIN_BRIGHTNESS,
         INPUT_GLOW_MAX_BRIGHTNESS,
         TRANSLATION_X_MAX,
@@ -65,6 +78,8 @@ namespace RuntimeSettingsParameter {
                 return "LED_BRIGHTNESS";
             case Key::INPUT_GLOW_EFFECT:
                 return "LED_USE_INPUT_GLOW_EFFECT";
+            case Key::INPUT_GLOW_USE_AXIS_COLORS:
+                return "LED_INPUT_GLOW_USE_AXIS_COLORS";
             case Key::MASTER_ENABLED:
                 return "LED_MASTER_ENABLED";
             case Key::STATUS_DIM_BRIGHTNESS:
@@ -75,6 +90,30 @@ namespace RuntimeSettingsParameter {
                 return "LED_RUNNING_WITHOUT_CALIBRATION_COLOR";
             case Key::INPUT_GLOW_COLOR:
                 return "LED_INPUT_GLOW_COLOR";
+            case Key::INPUT_GLOW_X_POS_COLOR:
+                return "LED_INPUT_GLOW_X_POS_COLOR";
+            case Key::INPUT_GLOW_X_NEG_COLOR:
+                return "LED_INPUT_GLOW_X_NEG_COLOR";
+            case Key::INPUT_GLOW_Y_POS_COLOR:
+                return "LED_INPUT_GLOW_Y_POS_COLOR";
+            case Key::INPUT_GLOW_Y_NEG_COLOR:
+                return "LED_INPUT_GLOW_Y_NEG_COLOR";
+            case Key::INPUT_GLOW_Z_POS_COLOR:
+                return "LED_INPUT_GLOW_Z_POS_COLOR";
+            case Key::INPUT_GLOW_Z_NEG_COLOR:
+                return "LED_INPUT_GLOW_Z_NEG_COLOR";
+            case Key::INPUT_GLOW_RX_POS_COLOR:
+                return "LED_INPUT_GLOW_RX_POS_COLOR";
+            case Key::INPUT_GLOW_RX_NEG_COLOR:
+                return "LED_INPUT_GLOW_RX_NEG_COLOR";
+            case Key::INPUT_GLOW_RY_POS_COLOR:
+                return "LED_INPUT_GLOW_RY_POS_COLOR";
+            case Key::INPUT_GLOW_RY_NEG_COLOR:
+                return "LED_INPUT_GLOW_RY_NEG_COLOR";
+            case Key::INPUT_GLOW_RZ_POS_COLOR:
+                return "LED_INPUT_GLOW_RZ_POS_COLOR";
+            case Key::INPUT_GLOW_RZ_NEG_COLOR:
+                return "LED_INPUT_GLOW_RZ_NEG_COLOR";
             case Key::INPUT_GLOW_MIN_BRIGHTNESS:
                 return "LED_INPUT_GLOW_MIN_BRIGHTNESS";
             case Key::INPUT_GLOW_MAX_BRIGHTNESS:
@@ -125,6 +164,7 @@ namespace RuntimeSettingsParameter {
     {
         switch (key) {
             case Key::INPUT_GLOW_EFFECT:
+            case Key::INPUT_GLOW_USE_AXIS_COLORS:
             case Key::MASTER_ENABLED:
                 return Type::BOOLEAN;
             case Key::BRIGHTNESS:
@@ -135,6 +175,18 @@ namespace RuntimeSettingsParameter {
             case Key::RUNNING_COLOR:
             case Key::RUNNING_WITHOUT_CALIBRATION_COLOR:
             case Key::INPUT_GLOW_COLOR:
+            case Key::INPUT_GLOW_X_POS_COLOR:
+            case Key::INPUT_GLOW_X_NEG_COLOR:
+            case Key::INPUT_GLOW_Y_POS_COLOR:
+            case Key::INPUT_GLOW_Y_NEG_COLOR:
+            case Key::INPUT_GLOW_Z_POS_COLOR:
+            case Key::INPUT_GLOW_Z_NEG_COLOR:
+            case Key::INPUT_GLOW_RX_POS_COLOR:
+            case Key::INPUT_GLOW_RX_NEG_COLOR:
+            case Key::INPUT_GLOW_RY_POS_COLOR:
+            case Key::INPUT_GLOW_RY_NEG_COLOR:
+            case Key::INPUT_GLOW_RZ_POS_COLOR:
+            case Key::INPUT_GLOW_RZ_NEG_COLOR:
                 return Type::RGB24;
             case Key::TRANSLATION_X_MAX:
             case Key::TRANSLATION_X_MIN:
@@ -160,6 +212,50 @@ namespace RuntimeSettingsParameter {
                 return Type::UINT16;
         }
         return Type::UINT8;
+    }
+
+    inline bool inputGlowAxisColorIndex(Key key, uint8_t& index)
+    {
+        switch (key) {
+            case Key::INPUT_GLOW_X_POS_COLOR:
+                index = 0;
+                return true;
+            case Key::INPUT_GLOW_X_NEG_COLOR:
+                index = 1;
+                return true;
+            case Key::INPUT_GLOW_Y_POS_COLOR:
+                index = 2;
+                return true;
+            case Key::INPUT_GLOW_Y_NEG_COLOR:
+                index = 3;
+                return true;
+            case Key::INPUT_GLOW_Z_POS_COLOR:
+                index = 4;
+                return true;
+            case Key::INPUT_GLOW_Z_NEG_COLOR:
+                index = 5;
+                return true;
+            case Key::INPUT_GLOW_RX_POS_COLOR:
+                index = 6;
+                return true;
+            case Key::INPUT_GLOW_RX_NEG_COLOR:
+                index = 7;
+                return true;
+            case Key::INPUT_GLOW_RY_POS_COLOR:
+                index = 8;
+                return true;
+            case Key::INPUT_GLOW_RY_NEG_COLOR:
+                index = 9;
+                return true;
+            case Key::INPUT_GLOW_RZ_POS_COLOR:
+                index = 10;
+                return true;
+            case Key::INPUT_GLOW_RZ_NEG_COLOR:
+                index = 11;
+                return true;
+            default:
+                return false;
+        }
     }
 
     inline bool isValidGlowBrightness(uint8_t minimum, uint8_t base, uint8_t maximum)
