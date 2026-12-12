@@ -72,3 +72,6 @@ persisted.
 Import `cadmouse` from an installed package or its source directory. Library
 functions return data and raise exceptions rather than printing; `DeviceSession`
 supports a persistent connection for repeated requests.
+
+For a local settings and telemetry interface, see the
+[dashboard README](../cadmouse-gui/README.md).
