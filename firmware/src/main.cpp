@@ -5,6 +5,7 @@
 #include "button_controller.h"
 #include "calibration.h"
 #include "core_mailbox.h"
+#include "diagnostic_snapshot.h"
 #include "dipole_model.h"
 #include "extended_kalman_filter.h"
 #include "filesystem_manager.h"
@@ -72,7 +73,8 @@ ExtendedKalmanFilter ekf = ExtendedKalmanFilter();
 ButtonController buttonController = ButtonController(PIN_LEFT_BTN, PIN_RIGHT_BTN);
 StateMachine stateMachine = StateMachine(ledController, dipoleModel);
 HIDController hidController = HIDController();
-SerialCommandController serialCommandController = SerialCommandController(stateMachine, dipoleModel);
+DiagnosticSnapshot diagnosticSnapshot;
+SerialCommandController serialCommandController = SerialCommandController(stateMachine, dipoleModel, diagnosticSnapshot, hidController);
 SleepController sleepController = SleepController();
 
 float latest_estimated_state[12] = {0.0f};
@@ -283,6 +285,7 @@ void loop()
                 for (int index = 0; index < 12; ++index) {
                     latest_estimated_state[index] = local_filtered.state[index];
                 }
+                diagnosticSnapshot.recordFiltered(latest_estimated_state, now);
                 send_hid_report = true;
 
 #if DEBUG_MAIN_PRINT_CORE1_DURATION
@@ -305,6 +308,7 @@ void loop()
             PERFORMANCE_BEGIN(0, PerformanceProfiler::Section::CORE0_SENSOR_READ);
             sensor_status = hallController.read(rawSensorData);
             PERFORMANCE_END(0, PerformanceProfiler::Section::CORE0_SENSOR_READ);
+            diagnosticSnapshot.recordSensorRead(rawSensorData, sensor_status, millis());
 #if DEBUG_MAIN_SERIAL
             Helpers::print_raw_sensor_data(rawSensorData);
 #endif

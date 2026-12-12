@@ -146,7 +146,11 @@ void HIDController::sendReport(float filtered_state[12], uint16_t buttons, bool 
 
     // Sent axes report
     m_report_axes = new_axes;
-    m_hid.sendReport(0x01, &m_report_axes, sizeof(m_report_axes));
+    if (m_hid.sendReport(0x01, &m_report_axes, sizeof(m_report_axes))) {
+        m_last_queued_axes = m_report_axes;
+        m_last_axis_time_ms = now;
+        m_has_axis_report = true;
+    }
     task();
 
     m_last_sent_time_ms = now; // Update the timestamp of the last sent report
@@ -155,6 +159,16 @@ void HIDController::sendReport(float filtered_state[12], uint16_t buttons, bool 
 uint32_t HIDController::get_last_report_time_ms()
 {
     return m_last_sent_time_ms;
+}
+
+bool HIDController::getLastAxisReport(ReportAxes& axes, uint32_t& time_ms) const
+{
+    if (!m_has_axis_report) {
+        return false;
+    }
+    axes = m_last_queued_axes;
+    time_ms = m_last_axis_time_ms;
+    return true;
 }
 
 HIDController::ReportAxes HIDController::makeReportAxes(float filtered_state[12], uint16_t axis_limit)

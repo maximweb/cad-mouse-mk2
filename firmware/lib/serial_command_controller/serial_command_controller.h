@@ -7,13 +7,16 @@
 #include "system_maintenance.h"
 
 class DipoleModel;
+class DiagnosticSnapshot;
+class HIDController;
 class StateMachine;
 
 class SerialCommandController {
 public:
     static constexpr uint8_t PROTOCOL_VERSION = 1;
 
-    SerialCommandController(StateMachine& state_machine, DipoleModel& dipole_model);
+    SerialCommandController(StateMachine& state_machine, DipoleModel& dipole_model,
+                            const DiagnosticSnapshot& diagnostics, const HIDController& hid_controller);
     void begin();
     void task();
 
@@ -23,6 +26,8 @@ private:
     Adafruit_USBD_CDC m_serial;
     StateMachine& m_state_machine;
     DipoleModel& m_dipole_model;
+    const DiagnosticSnapshot& m_diagnostics;
+    const HIDController& m_hid_controller;
     char m_command_buffer[COMMAND_BUFFER_SIZE]{};
     size_t m_command_length{0};
     bool m_command_overflow{false};
@@ -34,5 +39,7 @@ private:
     void startCalibration();
     void sendCalibrationStatus();
     void sendCalibrationData();
+    void sendSensorData();
+    void sendHidData();
     void sendMaintenanceOutcome(const char* action, const SystemMaintenance::Outcome& outcome);
 };

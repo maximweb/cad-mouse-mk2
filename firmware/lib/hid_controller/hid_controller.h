@@ -25,12 +25,16 @@ public:
     void sendReport(float filtered_state[12], uint16_t buttons, bool forceUpdate);
 
     uint32_t get_last_report_time_ms();
+    bool getLastAxisReport(ReportAxes& axes, uint32_t& time_ms) const;
 
 private:
     Adafruit_USBD_HID m_hid;
 
     uint32_t m_last_sent_time_ms{0}; // Timestamp of the last sent report
     ReportAxes m_report_axes;
+    ReportAxes m_last_queued_axes{};
+    uint32_t m_last_axis_time_ms{0};
+    bool m_has_axis_report{false};
     ReportButtons m_report_buttons;
 
     ReportAxes makeReportAxes(float filtered_state[12], uint16_t axis_limit);

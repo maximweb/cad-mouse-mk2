@@ -114,6 +114,8 @@ ports share the USB product name, so the host helper identifies `Settings CLI` w
 | `START_CALIBRATION`                                 | `OK state=CALIBRATE_COLLECT` or `ERR REJECTED`                                                                                   |
 | `GET_CALIBRATION_STATUS`                            | `OK state=RUNNING load_state=FROM_FILE samples=0 target_samples=100`                                                             |
 | `GET_CALIBRATION_DATA`                              | Named `moment_1..3` and `offset_x/y/z/rx/ry/rz` key-value pairs                                                                  |
+| `GET_SENSOR_DATA`                                   | Latest complete sensor sample, last read status, ages, and current state                                                         |
+| `GET_HID_DATA`                                      | Latest filtered axes and last queued HID axes, their ages, and current state                                                     |
 | `RESET_RUNTIME_DEFAULTS`                            | Resets and synchronously saves runtime defaults without changing calibration                                                     |
 | `FORMAT_KEEP_SETTINGS CONFIRM`                      | Formats LittleFS, clears calibration, and restores the runtime snapshot                                                          |
 | `FACTORY_RESET CONFIRM`                             | Formats LittleFS and synchronously saves runtime defaults and calibration defaults                                               |
@@ -133,6 +135,25 @@ configuration in 95 bytes (89-byte payload); older versions remain incompatible 
 preserved without conversion or overwrite. `RUNNING_STATE_INACTIVITY_TIMEOUT_MS` accepts
 `0..3600000` ms, where zero disables inactivity sleep. `AXIS_LIMIT` accepts `1..350` and clamps
 the HID report values while the descriptor remains fixed at `[-350, +350]`.
+
+The diagnostic snapshots are read-only and do not initiate sensor reads or wake the device.
+`GET_SENSOR_DATA` returns the last complete nine-value sample submitted for filtering, in mT,
+as `s1_x`, `s1_y`, `s1_z` through `s3_z`. `sample_age_ms` is the age of that sample;
+`sensor_status` is the latest running-state read's failure bitmask (bits 0, 1, and 2 correspond
+to sensors 1, 2, and 3), and `read_age_ms` is its age. A failed read does not replace the
+last complete sample.
+
+`GET_HID_DATA` returns the latest normalized, deadzoned and isolated axes as `filtered_x`
+through `filtered_rz`, before HID scaling and axis inversion. `filtered_age_ms` is their age.
+When `hid_valid=1`, `hid_x` through `hid_rz` are the last axes successfully queued to USB,
+with `hid_age_ms` indicating their age; this does not guarantee receipt by the host. The
+filtered and HID snapshots can represent different updates. `hid_valid=0` means no axis
+report has been queued yet, and HID axes and age are omitted.
+
+Both responses include the current `state`. Snapshots are updated during normal running and
+may be stale during calibration, sleep, or sensor errors; use their ages and state accordingly.
+If the requested sample has never been recorded, the command returns `ERR NO_DATA state=...`;
+for sensor data, a recorded failed read also includes `sensor_status` and `read_age_ms`.
 
 Destructive calibration/filesystem commands require the exact `CONFIRM` argument. Maintenance
 commands are rejected with `BUSY` outside the running states. Format/reset errors include the
@@ -170,6 +191,8 @@ python tools/serial_settings.py get
 python tools/serial_settings.py export
 python tools/serial_settings.py apply
 python tools/serial_settings.py set AXIS_LIMIT 200
+python tools/serial_settings.py telemetry sensor
+python tools/serial_settings.py telemetry hid
 python tools/serial_settings.py maintenance reset-runtime-defaults
 python tools/serial_settings.py maintenance factory-reset --confirm
 ```

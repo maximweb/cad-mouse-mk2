@@ -7,7 +7,9 @@
 #include <string.h>
 
 #include "calibration.h"
+#include "diagnostic_snapshot.h"
 #include "dipole_model.h"
+#include "hid_controller.h"
 #include "runtime_settings.h"
 #include "state_machine.h"
 
@@ -61,9 +63,12 @@ namespace {
     }
 }
 
-SerialCommandController::SerialCommandController(StateMachine& state_machine, DipoleModel& dipole_model)
+SerialCommandController::SerialCommandController(StateMachine& state_machine, DipoleModel& dipole_model,
+                                                 const DiagnosticSnapshot& diagnostics, const HIDController& hid_controller)
 : m_state_machine(state_machine)
 , m_dipole_model(dipole_model)
+, m_diagnostics(diagnostics)
+, m_hid_controller(hid_controller)
 {
 }
 
@@ -236,6 +241,20 @@ void SerialCommandController::processCommand(char* command)
         return;
     }
 
+    if (strcmp(command_name, "GET_SENSOR_DATA") == 0 || strcmp(command_name, "GET_HID_DATA") == 0) {
+        if (argument != nullptr || extra_argument != nullptr) {
+            sendError("INVALID_ARGUMENT");
+            return;
+        }
+        if (strcmp(command_name, "GET_SENSOR_DATA") == 0) {
+            sendSensorData();
+        }
+        else {
+            sendHidData();
+        }
+        return;
+    }
+
     if (strcmp(command_name, "CLEAR_CALIBRATION") == 0) {
         if (argument == nullptr || strcmp(argument, "CONFIRM") != 0 || extra_argument != nullptr) {
             sendError("CONFIRMATION_REQUIRED", "example=CLEAR_CALIBRATION CONFIRM");
@@ -395,6 +414,89 @@ void SerialCommandController::sendCalibrationData()
     m_serial.print(offsets[4], 8);
     m_serial.print(" offset_rz=");
     m_serial.print(offsets[5], 8);
+    m_serial.println();
+}
+
+void SerialCommandController::sendSensorData()
+{
+    const DiagnosticSnapshot::Sensors& sensors = m_diagnostics.sensors();
+    const uint32_t now = millis();
+    if (!sensors.has_sample) {
+        m_serial.print("ERR NO_DATA state=");
+        m_serial.print(m_state_machine.get_state_name());
+        if (sensors.has_read) {
+            m_serial.print(" sensor_status=");
+            m_serial.print(sensors.status);
+            m_serial.print(" read_age_ms=");
+            m_serial.print(now - sensors.read_time_ms);
+        }
+        m_serial.println();
+        return;
+    }
+
+    static const char* const names[] = {
+        "s1_x", "s1_y", "s1_z", "s2_x", "s2_y", "s2_z", "s3_x", "s3_y", "s3_z"
+    };
+    m_serial.print("OK state=");
+    m_serial.print(m_state_machine.get_state_name());
+    m_serial.print(" sample_age_ms=");
+    m_serial.print(now - sensors.sample_time_ms);
+    m_serial.print(" read_age_ms=");
+    m_serial.print(now - sensors.read_time_ms);
+    m_serial.print(" sensor_status=");
+    m_serial.print(sensors.status);
+    for (int i = 0; i < 9; ++i) {
+        m_serial.print(' ');
+        m_serial.print(names[i]);
+        m_serial.print('=');
+        m_serial.print(sensors.values[i], 6);
+    }
+    m_serial.println();
+}
+
+void SerialCommandController::sendHidData()
+{
+    const DiagnosticSnapshot::Filtered& filtered = m_diagnostics.filtered();
+    if (!filtered.valid) {
+        m_serial.print("ERR NO_DATA state=");
+        m_serial.println(m_state_machine.get_state_name());
+        return;
+    }
+
+    const uint32_t now = millis();
+    static const char* const names[] = {"filtered_x", "filtered_y", "filtered_z", "filtered_rx", "filtered_ry", "filtered_rz"};
+    m_serial.print("OK state=");
+    m_serial.print(m_state_machine.get_state_name());
+    m_serial.print(" filtered_age_ms=");
+    m_serial.print(now - filtered.sample_time_ms);
+    for (int i = 0; i < 6; ++i) {
+        m_serial.print(' ');
+        m_serial.print(names[i]);
+        m_serial.print('=');
+        m_serial.print(filtered.values[i], 6);
+    }
+
+    HIDController::ReportAxes axes{};
+    uint32_t report_time_ms = 0;
+    const bool has_report = m_hid_controller.getLastAxisReport(axes, report_time_ms);
+    m_serial.print(" hid_valid=");
+    m_serial.print(has_report ? 1 : 0);
+    if (has_report) {
+        m_serial.print(" hid_age_ms=");
+        m_serial.print(now - report_time_ms);
+        m_serial.print(" hid_x=");
+        m_serial.print(axes.x);
+        m_serial.print(" hid_y=");
+        m_serial.print(axes.y);
+        m_serial.print(" hid_z=");
+        m_serial.print(axes.z);
+        m_serial.print(" hid_rx=");
+        m_serial.print(axes.rx);
+        m_serial.print(" hid_ry=");
+        m_serial.print(axes.ry);
+        m_serial.print(" hid_rz=");
+        m_serial.print(axes.rz);
+    }
     m_serial.println();
 }
 
