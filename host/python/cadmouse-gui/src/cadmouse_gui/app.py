@@ -41,9 +41,21 @@ SETTING_METADATA = {
         "LED color while running without calibration.",
     ),
     "LED_INPUT_GLOW_COLOR": (
-        "Motion glow color",
-        "Color used for movement feedback during normal running.",
+        "Single Glow color",
+        "Shared color used when Glow color mode is set to Single color.",
     ),
+    "LED_INPUT_GLOW_USE_AXIS_COLORS": (
+        "Glow color mode",
+        "Choose one shared Glow color or the 12 signed-axis colors. Contributions always blend in axis-color mode.",
+    ),
+    **{
+        f"LED_INPUT_GLOW_{axis}_{direction}_COLOR": (
+            f"{axis}{'+' if direction == 'POS' else '-'} motion color",
+            f"Color used for normalized {('positive' if direction == 'POS' else 'negative')} {axis} motion.",
+        )
+        for axis in ("X", "Y", "Z", "RX", "RY", "RZ")
+        for direction in ("POS", "NEG")
+    },
     "LED_INPUT_GLOW_MIN_BRIGHTNESS": (
         "Motion glow minimum",
         "Lowest brightness during motion glow (0–255).",
@@ -92,7 +104,7 @@ SETTING_METADATA = {
         for bound in ("MAX", "MIN")
     },
 }
-NORMALIZATION_GROUPS = (
+MOTION_AXIS_GROUPS = (
     ("Translation", (("X", "X"), ("Y", "Y"), ("Z", "Z"))),
     ("Rotation", (("RX", "Rx"), ("RY", "Ry"), ("RZ", "Rz"))),
 )
@@ -118,6 +130,15 @@ def setting_group(name):
 def setting_control(name, kind):
     """Create a setting input using its device type."""
     identifier = {"type": "setting", "name": name}
+    if name == "LED_INPUT_GLOW_USE_AXIS_COLORS":
+        return dcc.RadioItems(
+            id=identifier,
+            options=[
+                {"label": "Single color", "value": False},
+                {"label": "12 axis colors", "value": True},
+            ],
+            inline=True, className="boolean-toggle color-mode-toggle",
+        )
     if kind == "bool":
         return dcc.RadioItems(
             id=identifier, options=[{"label": "Off", "value": False}, {"label": "On", "value": True}],
@@ -181,7 +202,7 @@ def motion_settings_fields():
     """Group directional normalization values into compact translation and rotation tables."""
     normalization_groups = []
     normalization_names = set()
-    for title, axes in NORMALIZATION_GROUPS:
+    for title, axes in MOTION_AXIS_GROUPS:
         rows = []
         for axis, label in axes:
             positive = f"NORMALIZATION_{axis}_MAX"
@@ -212,6 +233,105 @@ def motion_settings_fields():
     return [
         html.Div(normalization_groups, className="normalization-groups"),
         html.Div(other_fields, className="motion-extra-settings"),
+    ]
+
+
+def led_palette_control_cell(name):
+    """Create a compact, accessibly labeled palette picker with protocol details."""
+    label, _ = SETTING_METADATA[name]
+    return html.Div([
+        html.Label([
+            setting_control(name, PARAMETER_TYPES[name]),
+            html.Span(label, className="visually-hidden"),
+        ], className="led-palette-input-label"),
+        setting_help(name),
+    ], className="led-palette-control")
+
+
+def led_palette_group(title, axes):
+    """Create a plus/minus color table for one motion family."""
+    rows = []
+    for axis, label in axes:
+        positive = f"LED_INPUT_GLOW_{axis}_POS_COLOR"
+        negative = f"LED_INPUT_GLOW_{axis}_NEG_COLOR"
+        rows.append(html.Tr([
+            html.Th(label, scope="row"),
+            html.Td(led_palette_control_cell(positive)),
+            html.Td(led_palette_control_cell(negative)),
+        ]))
+    return html.Div([
+        html.H4(title),
+        html.Table([
+            html.Thead(html.Tr([
+                html.Th("Axis", scope="col"),
+                html.Th("Positive (+)", scope="col"),
+                html.Th("Negative (−)", scope="col"),
+            ])),
+            html.Tbody(rows),
+        ], className="led-axis-color-table"),
+    ], className="led-axis-palette-group")
+
+
+def led_settings_fields():
+    """Arrange LED controls by master output, running colors, and Motion Glow."""
+    palette_groups = [
+        led_palette_group(title, axes)
+        for title, axes in MOTION_AXIS_GROUPS
+    ]
+    return [
+        html.Div([
+            html.H3("LED output"),
+            html.Div([
+                setting_field("LED_MASTER_ENABLED", PARAMETER_TYPES["LED_MASTER_ENABLED"]),
+                setting_field("LED_BRIGHTNESS", PARAMETER_TYPES["LED_BRIGHTNESS"]),
+                setting_field("LED_STATUS_DIM_BRIGHTNESS", PARAMETER_TYPES["LED_STATUS_DIM_BRIGHTNESS"]),
+            ], className="led-output-controls"),
+            html.Div([
+                html.H4("Running colors"),
+                setting_field("LED_RUNNING_COLOR", PARAMETER_TYPES["LED_RUNNING_COLOR"]),
+                setting_field(
+                    "LED_RUNNING_WITHOUT_CALIBRATION_COLOR",
+                    PARAMETER_TYPES["LED_RUNNING_WITHOUT_CALIBRATION_COLOR"],
+                ),
+            ], className="led-running-colors"),
+        ], className="led-hierarchy-section"),
+        html.Div([
+            html.H3("Motion Glow"),
+            html.Div([
+                setting_field("LED_USE_INPUT_GLOW_EFFECT", PARAMETER_TYPES["LED_USE_INPUT_GLOW_EFFECT"]),
+            ], className="led-glow-controls"),
+            html.Div([
+                html.H4("Shared brightness"),
+                html.Div([
+                    setting_field(
+                        "LED_INPUT_GLOW_MIN_BRIGHTNESS",
+                        PARAMETER_TYPES["LED_INPUT_GLOW_MIN_BRIGHTNESS"],
+                    ),
+                    setting_field(
+                        "LED_INPUT_GLOW_MAX_BRIGHTNESS",
+                        PARAMETER_TYPES["LED_INPUT_GLOW_MAX_BRIGHTNESS"],
+                    ),
+                ], className="led-glow-brightness-controls"),
+            ], className="led-glow-brightness"),
+            html.Div([
+                html.H4("Glow colors"),
+                html.P("The selected mode is active; values in the other mode are retained."),
+                setting_field(
+                    "LED_INPUT_GLOW_USE_AXIS_COLORS",
+                    PARAMETER_TYPES["LED_INPUT_GLOW_USE_AXIS_COLORS"],
+                ),
+                html.Div([
+                    html.Div([
+                        html.H5("Single-color mode"),
+                        setting_field("LED_INPUT_GLOW_COLOR", PARAMETER_TYPES["LED_INPUT_GLOW_COLOR"]),
+                    ], className="led-color-option"),
+                    html.Div([
+                        html.H5("Signed-axis palette"),
+                        html.Div(palette_groups, className="led-axis-palette-groups"),
+                    ], className="led-color-option"),
+                ], className="led-color-options"),
+            ], className="led-glow-colors"),
+        ], className="led-hierarchy-section led-motion-glow"),
     ]
 
 
@@ -424,15 +544,20 @@ def create_app(controller=None):
     fields = []
     for group in groups:
         motion_group = group == "Motion and filtering"
-        group_fields = (
-            motion_settings_fields()
-            if motion_group
-            else [
+        if motion_group:
+            group_fields = motion_settings_fields()
+        elif group == "LED":
+            group_fields = led_settings_fields()
+        else:
+            group_fields = [
                 setting_field(name, kind)
                 for name, kind in PARAMETER_TYPES.items() if setting_group(name) == group
             ]
+        field_class = (
+            "settings-group-fields motion-settings-fields" if motion_group
+            else "settings-group-fields led-settings-fields" if group == "LED"
+            else "settings-group-fields"
         )
-        field_class = "settings-group-fields motion-settings-fields" if motion_group else "settings-group-fields"
         fields.append(html.Details([
             html.Summary(group, className="settings-group-heading"),
             html.Div(group_fields, className=field_class),

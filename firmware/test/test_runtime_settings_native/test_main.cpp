@@ -12,7 +12,13 @@ namespace {
     using RuntimeSettingsRecord::DecodeResult;
     using RuntimeSettingsRecord::Values;
 
-    constexpr Values TEST_VALUES{37, false, true, 8, 0xFFFFFF, 0xFF6600, 0x00FFFF, 10, 255, 2.1f, 2.2f, 3.1f, 3.2f, 1.1f, 1.2f, 6.5f, 6.4f, 6.3f, 6.2f, 5.5f, 5.4f, 0.05f, 0.04f, 3.0f, 1.0f, 5.0f, 60000, 350};
+    constexpr Values TEST_VALUES{
+      37, false, true, 8, 0xFFFFFF, 0xFF6600, 0x00FFFF, 10, 255,
+      2.1f, 2.2f, 3.1f, 3.2f, 1.1f, 1.2f, 6.5f, 6.4f, 6.3f, 6.2f, 5.5f, 5.4f,
+      0.05f, 0.04f, 3.0f, 1.0f, 5.0f, 60000, 350, true,
+      {0x100001, 0x100002, 0x200001, 0x200002, 0x300001, 0x300002,
+       0x400001, 0x400002, 0x500001, 0x500002, 0x600001, 0x600002},
+    };
 
     void make_valid_record(uint8_t* data, const Values& values)
     {
@@ -33,6 +39,10 @@ namespace {
         TEST_ASSERT_EQUAL_HEX32(TEST_VALUES.led_running_color, actual.led_running_color);
         TEST_ASSERT_EQUAL_HEX32(TEST_VALUES.led_running_without_calibration_color, actual.led_running_without_calibration_color);
         TEST_ASSERT_EQUAL_HEX32(TEST_VALUES.led_input_glow_color, actual.led_input_glow_color);
+        TEST_ASSERT_TRUE(actual.input_glow_use_axis_colors);
+        for (uint8_t i = 0; i < 12; ++i) {
+            TEST_ASSERT_EQUAL_HEX32(TEST_VALUES.led_input_glow_axis_colors[i], actual.led_input_glow_axis_colors[i]);
+        }
         TEST_ASSERT_EQUAL_UINT8(TEST_VALUES.led_input_glow_min_brightness, actual.led_input_glow_min_brightness);
         TEST_ASSERT_EQUAL_UINT8(TEST_VALUES.led_input_glow_max_brightness, actual.led_input_glow_max_brightness);
         TEST_ASSERT_FLOAT_WITHIN(0.0001f, TEST_VALUES.normalization_x_max, actual.normalization_x_max);
@@ -74,6 +84,17 @@ namespace {
         TEST_ASSERT_EQUAL_UINT8(99, output.led_status_dim_brightness);
     }
 
+    void test_previous_persistent_version_is_rejected()
+    {
+        uint8_t record[RuntimeSettingsRecord::FILE_SIZE]{};
+        make_valid_record(record, TEST_VALUES);
+        record[3] = 8;
+        record[sizeof(record) - 1] = RuntimeSettingsRecord::checksum(record, sizeof(record) - 1);
+
+        Values output{};
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(DecodeResult::UNSUPPORTED_VERSION), static_cast<int>(RuntimeSettingsRecord::decode(record, sizeof(record), output)));
+    }
+
     void test_corrupt_checksum_is_rejected()
     {
         uint8_t record[RuntimeSettingsRecord::FILE_SIZE]{};
@@ -101,6 +122,17 @@ namespace {
         record[sizeof(record) - 1] = RuntimeSettingsRecord::checksum(record, sizeof(record) - 1);
 
         Values output{0, true};
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(DecodeResult::INVALID_VALUE), static_cast<int>(RuntimeSettingsRecord::decode(record, sizeof(record), output)));
+    }
+
+    void test_invalid_palette_mode_with_valid_checksum_is_rejected()
+    {
+        uint8_t record[RuntimeSettingsRecord::FILE_SIZE]{};
+        make_valid_record(record, TEST_VALUES);
+        record[94] = 2;
+        record[sizeof(record) - 1] = RuntimeSettingsRecord::checksum(record, sizeof(record) - 1);
+
+        Values output{};
         TEST_ASSERT_EQUAL_INT(static_cast<int>(DecodeResult::INVALID_VALUE), static_cast<int>(RuntimeSettingsRecord::decode(record, sizeof(record), output)));
     }
 
@@ -169,6 +201,8 @@ namespace {
         TEST_ASSERT_EQUAL_INT(static_cast<int>(Type::BOOLEAN), static_cast<int>(parsed.type));
         TEST_ASSERT_EQUAL_UINT8(0, parsed.raw_value);
         TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::INVALID_VALUE), static_cast<int>(RuntimeSettingsParameter::parseAssignment("LED_MASTER_ENABLED=true", parsed)));
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::VALID), static_cast<int>(RuntimeSettingsParameter::parseAssignment("LED_INPUT_GLOW_USE_AXIS_COLORS=1", parsed)));
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(Key::INPUT_GLOW_USE_AXIS_COLORS), static_cast<int>(parsed.key));
     }
 
     void test_parse_rgb24_key_value()
@@ -184,6 +218,33 @@ namespace {
         TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::INVALID_VALUE), static_cast<int>(RuntimeSettingsParameter::parseAssignment("LED_INPUT_GLOW_COLOR=ABCDE", parsed)));
         TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::INVALID_VALUE), static_cast<int>(RuntimeSettingsParameter::parseAssignment("LED_INPUT_GLOW_COLOR=0000000", parsed)));
         TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::INVALID_VALUE), static_cast<int>(RuntimeSettingsParameter::parseAssignment("LED_INPUT_GLOW_COLOR=00GG00", parsed)));
+    }
+
+    void test_parse_all_signed_axis_glow_colors()
+    {
+        static constexpr const char* ASSIGNMENTS[] = {
+          "LED_INPUT_GLOW_X_POS_COLOR=010203",
+          "LED_INPUT_GLOW_X_NEG_COLOR=010203",
+          "LED_INPUT_GLOW_Y_POS_COLOR=010203",
+          "LED_INPUT_GLOW_Y_NEG_COLOR=010203",
+          "LED_INPUT_GLOW_Z_POS_COLOR=010203",
+          "LED_INPUT_GLOW_Z_NEG_COLOR=010203",
+          "LED_INPUT_GLOW_RX_POS_COLOR=010203",
+          "LED_INPUT_GLOW_RX_NEG_COLOR=010203",
+          "LED_INPUT_GLOW_RY_POS_COLOR=010203",
+          "LED_INPUT_GLOW_RY_NEG_COLOR=010203",
+          "LED_INPUT_GLOW_RZ_POS_COLOR=010203",
+          "LED_INPUT_GLOW_RZ_NEG_COLOR=010203",
+        };
+        for (uint8_t i = 0; i < 12; ++i) {
+            Value parsed{Key::BRIGHTNESS, Type::UINT8, 0};
+            TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::VALID), static_cast<int>(RuntimeSettingsParameter::parseAssignment(ASSIGNMENTS[i], parsed)));
+            TEST_ASSERT_EQUAL_INT(static_cast<int>(Type::RGB24), static_cast<int>(parsed.type));
+            TEST_ASSERT_EQUAL_HEX32(0x010203, parsed.raw_value);
+            uint8_t index = 255;
+            TEST_ASSERT_TRUE(RuntimeSettingsParameter::inputGlowAxisColorIndex(parsed.key, index));
+            TEST_ASSERT_EQUAL_UINT8(i, index);
+        }
     }
 
     void test_parse_translation_normalization_float32()
@@ -270,9 +331,11 @@ int main()
     UNITY_BEGIN();
     RUN_TEST(test_valid_record_roundtrip);
     RUN_TEST(test_unknown_version_with_valid_checksum_is_rejected);
+    RUN_TEST(test_previous_persistent_version_is_rejected);
     RUN_TEST(test_corrupt_checksum_is_rejected);
     RUN_TEST(test_truncated_record_is_rejected);
     RUN_TEST(test_invalid_boolean_with_valid_checksum_is_rejected);
+    RUN_TEST(test_invalid_palette_mode_with_valid_checksum_is_rejected);
     RUN_TEST(test_invalid_magic_with_valid_checksum_is_rejected);
     RUN_TEST(test_invalid_glow_brightness_record_is_rejected);
     RUN_TEST(test_invalid_translation_normalization_record_is_rejected);
@@ -280,6 +343,7 @@ int main()
     RUN_TEST(test_parse_u8_key_value_boundaries);
     RUN_TEST(test_parse_boolean_key_value);
     RUN_TEST(test_parse_rgb24_key_value);
+    RUN_TEST(test_parse_all_signed_axis_glow_colors);
     RUN_TEST(test_parse_translation_normalization_float32);
     RUN_TEST(test_parse_rotation_postprocessing_and_ekf_float_boundaries);
     RUN_TEST(test_parse_inactivity_timeout_uint32_boundaries);

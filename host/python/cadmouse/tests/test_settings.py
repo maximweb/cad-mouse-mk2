@@ -78,9 +78,26 @@ def test_float_set_reply_accepts_device_precision_and_requires_the_key():
 
 def test_cli_value_parsing_preserves_named_types():
     assert parse_cli_value("LED_MASTER_ENABLED", "true") is True
+    assert parse_cli_value("LED_INPUT_GLOW_USE_AXIS_COLORS", "0") is False
     assert parse_cli_value("AXIS_LIMIT", "200") == 200
     assert parse_cli_value("LED_RUNNING_COLOR", "aabbcc") == "aabbcc"
+    assert parse_cli_value("LED_INPUT_GLOW_RZ_NEG_COLOR", "aabbcc") == "aabbcc"
     assert parse_cli_value("NORMALIZATION_X_MAX", "2.75") == 2.75
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        f"LED_INPUT_GLOW_{axis}_{direction}_COLOR"
+        for axis in ("X", "Y", "Z", "RX", "RY", "RZ")
+        for direction in ("POS", "NEG")
+    ],
+)
+def test_signed_axis_glow_colors_roundtrip_as_rgb24(name):
+    normalized, wire_value = normalize_config_value(name, "a1b2c3")
+    assert normalized == "A1B2C3"
+    assert wire_value == "A1B2C3"
+    assert normalize_device_value(name, wire_value) == "A1B2C3"
 
 
 def test_destructive_maintenance_commands_require_confirmation():

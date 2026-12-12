@@ -8,13 +8,12 @@ This is the second iteration of my DIY CAD Mouse, rebuilt to behave like a real 
 
 ## Firmware
 
-The firmware reads the three magnetic sensors, estimates the full
-6DoF pose with a dipole physics model and extended Kalman filter, and uses both MCU
-cores to separate sensor input from filtering. It supports persistent
-calibration data and runs on both RP2040 and RP2350 boards.
+The firmware turns readings from three magnetic sensors into 6DoF HID input
+using a dipole model and extended Kalman filter. It supports RP2040 and RP2350
+boards, persistent calibration and runtime settings.
 
-See the [firmware documentation](./firmware/README.md) for implementation
-details, tuning guidance, and LED status codes.
+See the [firmware documentation](./firmware/README.md) for an overview and links
+to configuration and host-tool details.
 
 ## Hardware
 

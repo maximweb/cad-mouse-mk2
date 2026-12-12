@@ -160,6 +160,14 @@ def test_boolean_settings_use_segmented_radio_controls():
     assert toggle.to_plotly_json()["props"].get("value") is None
 
 
+def test_glow_color_mode_uses_descriptive_single_or_axis_choices():
+    toggle = setting_control("LED_INPUT_GLOW_USE_AXIS_COLORS", "bool")
+
+    assert toggle.__class__.__name__ == "RadioItems"
+    assert [option["label"] for option in toggle.options] == ["Single color", "12 axis colors"]
+    assert [option["value"] for option in toggle.options] == [False, True]
+
+
 def test_rgb24_controls_use_native_color_picker_and_protocol_values():
     name = "LED_RUNNING_COLOR"
     picker = setting_control(name, "rgb24")
@@ -371,6 +379,50 @@ def test_motion_normalization_controls_are_grouped_by_translation_and_rotation(c
         any(getattr(child, "className", None) == "visually-hidden" for child in label.children)
         for label in labels
     )
+
+
+def test_led_settings_follow_master_and_glow_hierarchy_with_signed_axis_tables(controller):
+    app = create_app(controller)
+
+    def components(node):
+        if isinstance(node, (list, tuple)):
+            for child in node:
+                yield from components(child)
+        elif hasattr(node, "_prop_names"):
+            yield node
+            if hasattr(node, "children"):
+                yield from components(node.children)
+
+    items = list(components(app.layout))
+    led_group = next(
+        item for item in items
+        if item.__class__.__name__ == "Details"
+        and item.className == "settings-group"
+        and item.children[0].children == "LED"
+    )
+    led_items = list(components(led_group))
+    sections = [
+        item for item in led_items
+        if getattr(item, "className", None)
+        in ("led-hierarchy-section", "led-hierarchy-section led-motion-glow")
+    ]
+    assert [section.children[0].children for section in sections] == ["LED output", "Motion Glow"]
+
+    tables = [item for item in led_items if getattr(item, "className", None) == "led-axis-color-table"]
+    assert len(tables) == 2
+    table_settings = [
+        {
+            item.id["name"]
+            for item in components(table)
+            if isinstance(getattr(item, "id", None), dict)
+            and item.id.get("type") == "setting"
+        }
+        for table in tables
+    ]
+    assert table_settings == [
+        {f"LED_INPUT_GLOW_{axis}_{direction}_COLOR" for axis in "XYZ" for direction in ("POS", "NEG")},
+        {f"LED_INPUT_GLOW_{axis}_{direction}_COLOR" for axis in ("RX", "RY", "RZ") for direction in ("POS", "NEG")},
+    ]
 
 
 def test_settings_panel_and_groups_are_independently_collapsible(controller):

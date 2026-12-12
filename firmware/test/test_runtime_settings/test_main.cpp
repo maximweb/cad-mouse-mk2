@@ -9,6 +9,7 @@
 
 namespace {
     constexpr char SETTINGS_PATH[] = "/runtime_settings.bin";
+    constexpr char SETTINGS_TEMP_PATH[] = "/runtime_settings.tmp";
     constexpr size_t MAX_RECORD_SIZE = RuntimeSettingsRecord::FILE_SIZE;
 
     uint8_t checksum(const uint8_t* data, size_t length)
@@ -72,6 +73,12 @@ namespace {
     void assert_defaults()
     {
         RuntimeSettings& settings = RuntimeSettings::instance();
+        const RuntimeSettings::RuntimeConfig snapshot = settings.snapshot();
+        const uint32_t expected_axis_colors[12] = {
+          0xB25959, 0x59B2B2, 0xB28559, 0x5985B2,
+          0xB2B259, 0x5959B2, 0x85B259, 0x8559B2,
+          0x59B259, 0xB259B2, 0x59B285, 0xB25985,
+        };
         TEST_ASSERT_EQUAL_UINT8(LED_BRIGHTNESS, settings.ledBrightness());
         TEST_ASSERT_EQUAL_UINT8(LED_USE_INPUT_GLOW_EFFECT ? 1 : 0, settings.inputGlowEnabled() ? 1 : 0);
         TEST_ASSERT_EQUAL_UINT8(LED_MASTER_ENABLED ? 1 : 0, settings.ledMasterEnabled() ? 1 : 0);
@@ -79,6 +86,10 @@ namespace {
         TEST_ASSERT_EQUAL_HEX32(LED_RUNNING_COLOR, settings.ledRunningColor());
         TEST_ASSERT_EQUAL_HEX32(LED_RUNNING_WITHOUT_CALIBRATION_COLOR, settings.ledRunningWithoutCalibrationColor());
         TEST_ASSERT_EQUAL_HEX32(LED_INPUT_GLOW_COLOR, settings.ledInputGlowColor());
+        TEST_ASSERT_FALSE(snapshot.input_glow_use_axis_colors);
+        for (uint8_t i = 0; i < 12; ++i) {
+            TEST_ASSERT_EQUAL_HEX32(expected_axis_colors[i], snapshot.led_input_glow_axis_colors[i]);
+        }
         TEST_ASSERT_EQUAL_UINT8(LED_INPUT_GLOW_MIN_BRIGHTNESS, settings.ledInputGlowMinBrightness());
         TEST_ASSERT_EQUAL_UINT8(LED_INPUT_GLOW_MAX_BRIGHTNESS, settings.ledInputGlowMaxBrightness());
         TEST_ASSERT_FLOAT_WITHIN(0.0001f, NORMALIZATION_X_MAX, settings.snapshot().normalization_x_max);
@@ -171,6 +182,26 @@ namespace {
         TEST_ASSERT_TRUE(record_matches(record, length));
     }
 
+    void test_verified_temporary_record_is_recovered_when_primary_is_missing()
+    {
+        TEST_ASSERT_TRUE(FilesystemManager::begin());
+
+        uint8_t record[RuntimeSettingsRecord::FILE_SIZE]{};
+        size_t length = 0;
+        TEST_ASSERT_TRUE(make_valid_record(record, &length));
+        TEST_ASSERT_EQUAL_UINT(RuntimeSettingsRecord::FILE_SIZE, length);
+        TEST_ASSERT_TRUE(LittleFS.rename(SETTINGS_PATH, SETTINGS_TEMP_PATH));
+        TEST_ASSERT_FALSE(LittleFS.exists(SETTINGS_PATH));
+
+        TEST_ASSERT_TRUE(RuntimeSettings::instance().begin());
+        TEST_ASSERT_TRUE(LittleFS.exists(SETTINGS_PATH));
+        TEST_ASSERT_FALSE(LittleFS.exists(SETTINGS_TEMP_PATH));
+
+        RuntimeSettingsRecord::Values values{};
+        TEST_ASSERT_TRUE(read_record(record, sizeof(record), &length));
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(RuntimeSettingsRecord::DecodeResult::VALID), static_cast<int>(RuntimeSettingsRecord::decode(record, length, values)));
+    }
+
     void test_parameter_set_is_persisted_synchronously()
     {
         TEST_ASSERT_TRUE(FilesystemManager::begin());
@@ -187,6 +218,15 @@ namespace {
         TEST_ASSERT_EQUAL_UINT(RuntimeSettingsRecord::FILE_SIZE, length);
         TEST_ASSERT_EQUAL_INT(static_cast<int>(RuntimeSettingsRecord::DecodeResult::VALID), static_cast<int>(RuntimeSettingsRecord::decode(record, length, values)));
         TEST_ASSERT_EQUAL_UINT8(41, values.led_brightness);
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(RuntimeSettings::SetResult::APPLIED), static_cast<int>(settings.setParameter(RuntimeSettingsParameter::Key::INPUT_GLOW_USE_AXIS_COLORS, 1)));
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(RuntimeSettings::SetResult::APPLIED), static_cast<int>(settings.setParameter(RuntimeSettingsParameter::Key::INPUT_GLOW_X_POS_COLOR, 0x123456)));
+        uint32_t axis_color = 0;
+        TEST_ASSERT_TRUE(settings.getParameter(RuntimeSettingsParameter::Key::INPUT_GLOW_X_POS_COLOR, axis_color));
+        TEST_ASSERT_EQUAL_HEX32(0x123456, axis_color);
+        TEST_ASSERT_TRUE(read_record(record, sizeof(record), &length));
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(RuntimeSettingsRecord::DecodeResult::VALID), static_cast<int>(RuntimeSettingsRecord::decode(record, length, values)));
+        TEST_ASSERT_TRUE(values.input_glow_use_axis_colors);
+        TEST_ASSERT_EQUAL_HEX32(0x123456, values.led_input_glow_axis_colors[0]);
     }
 
     void test_setting_default_repairs_invalid_record()
@@ -224,6 +264,7 @@ namespace {
 
         TEST_ASSERT_EQUAL_INT(static_cast<int>(RuntimeSettings::SetResult::INVALID_VALUE), static_cast<int>(settings.setParameter(RuntimeSettingsParameter::Key::RUNNING_COLOR, 0x1000000)));
         TEST_ASSERT_EQUAL_HEX32(LED_RUNNING_COLOR, settings.ledRunningColor());
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(RuntimeSettings::SetResult::INVALID_VALUE), static_cast<int>(settings.setParameter(RuntimeSettingsParameter::Key::INPUT_GLOW_X_POS_COLOR, 0x1000000)));
 
         TEST_ASSERT_EQUAL_INT(static_cast<int>(RuntimeSettings::SetResult::APPLIED), static_cast<int>(settings.setParameter(RuntimeSettingsParameter::Key::RUNNING_COLOR, 0x123456)));
         RuntimeSettingsRecord::Values values{};
@@ -385,6 +426,7 @@ void setup()
     RUN_TEST(test_bad_checksum_uses_defaults_and_preserves_file);
     RUN_TEST(test_truncated_record_uses_defaults_and_preserves_file);
     RUN_TEST(test_invalid_boolean_uses_defaults_and_preserves_file);
+    RUN_TEST(test_verified_temporary_record_is_recovered_when_primary_is_missing);
     RUN_TEST(test_parameter_set_is_persisted_synchronously);
     RUN_TEST(test_setting_default_repairs_invalid_record);
     RUN_TEST(test_rgb_set_persists_and_invalid_glow_range_is_atomic);

@@ -45,11 +45,14 @@ files and the device protocol continue to use six-digit `RRGGBB` values.
 2. Connecting manually or with **Auto-connect** reads all runtime settings
    once and fills the form. Use **Read settings** to refresh them later. Runtime
    settings and their LED, motion/filtering, and power groups can be collapsed
-   independently. Setting labels are descriptive; hover or click the `?` beside a
-   setting to see its brief description and exact `GET_PARAMETER` /
-   `SET_PARAMETER` commands. Edit the desired fields and choose **Apply changes**.
-   Per-axis normalization bounds are arranged in Translation and Rotation tables,
-   with one row per axis and positive/negative columns.
+   independently. LED settings follow the master-output and Motion Glow
+   hierarchy, with single-color and 12-axis-color modes. The signed-axis
+   palette uses Translation and Rotation tables with positive/negative columns.
+   Setting labels are descriptive; hover or click the `?` beside a setting to
+   see its brief description and exact `GET_PARAMETER` / `SET_PARAMETER`
+   commands. Edit the desired fields and choose **Apply changes**. Per-axis
+   normalization bounds are arranged in Translation and Rotation tables, with
+   one row per axis and positive/negative columns.
    Boolean settings use Off/On segmented controls. Current dropdowns omit the
    search field; it can be enabled again if a future list becomes large.
    The device persists successful changes. A failed multi-setting write can be

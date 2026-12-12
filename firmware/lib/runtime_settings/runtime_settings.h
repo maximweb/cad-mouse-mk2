@@ -15,6 +15,15 @@ public:
         uint32_t led_running_color{LED_RUNNING_COLOR};
         uint32_t led_running_without_calibration_color{LED_RUNNING_WITHOUT_CALIBRATION_COLOR};
         uint32_t led_input_glow_color{LED_INPUT_GLOW_COLOR};
+        bool input_glow_use_axis_colors{LED_INPUT_GLOW_USE_AXIS_COLORS};
+        uint32_t led_input_glow_axis_colors[12]{
+          LED_INPUT_GLOW_X_POS_COLOR, LED_INPUT_GLOW_X_NEG_COLOR,
+          LED_INPUT_GLOW_Y_POS_COLOR, LED_INPUT_GLOW_Y_NEG_COLOR,
+          LED_INPUT_GLOW_Z_POS_COLOR, LED_INPUT_GLOW_Z_NEG_COLOR,
+          LED_INPUT_GLOW_RX_POS_COLOR, LED_INPUT_GLOW_RX_NEG_COLOR,
+          LED_INPUT_GLOW_RY_POS_COLOR, LED_INPUT_GLOW_RY_NEG_COLOR,
+          LED_INPUT_GLOW_RZ_POS_COLOR, LED_INPUT_GLOW_RZ_NEG_COLOR,
+        };
         uint8_t led_input_glow_min_brightness{LED_INPUT_GLOW_MIN_BRIGHTNESS};
         uint8_t led_input_glow_max_brightness{LED_INPUT_GLOW_MAX_BRIGHTNESS};
         float normalization_x_max{NORMALIZATION_X_MAX};
@@ -60,6 +69,14 @@ public:
     uint32_t ledRunningColor() const;
     uint32_t ledRunningWithoutCalibrationColor() const;
     uint32_t ledInputGlowColor() const;
+    /** @brief Whether Glow uses the signed-axis palette instead of one color. */
+    bool inputGlowUsesAxisColors() const;
+    /**
+     * @brief Copy the signed-axis Glow colors in X+, X-, Y+, Y-, Z+, Z-,
+     *        RX+, RX-, RY+, RY-, RZ+, RZ- order.
+     * @param colors Receives the 12 RGB24 colors.
+     */
+    void ledInputGlowAxisColors(uint32_t (&colors)[12]) const;
     uint8_t ledInputGlowMinBrightness() const;
     uint8_t ledInputGlowMaxBrightness() const;
 
