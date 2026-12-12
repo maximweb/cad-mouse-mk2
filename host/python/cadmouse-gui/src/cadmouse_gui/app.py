@@ -4,6 +4,7 @@ import base64
 import binascii
 import json
 import math
+from datetime import datetime, timedelta, timezone
 
 from dash import ALL, Dash, Input, Output, State, ctx, dcc, html, no_update
 import plotly.graph_objects as go
@@ -11,7 +12,90 @@ from plotly.subplots import make_subplots
 from werkzeug.serving import WSGIRequestHandler
 
 from cadmouse.settings import PARAMETER_TYPES
-from .controller import DeviceController
+from .controller import DeviceController, MAX_POLL_INTERVAL_SECONDS, MIN_POLL_INTERVAL_SECONDS
+
+
+SETTING_METADATA = {
+    "LED_BRIGHTNESS": (
+        "Steady LED brightness",
+        "Base brightness for permanent LED effects (0–255).",
+    ),
+    "LED_USE_INPUT_GLOW_EFFECT": (
+        "Motion glow",
+        "Enable movement-based brightness feedback during normal running.",
+    ),
+    "LED_MASTER_ENABLED": (
+        "LED output",
+        "Enable permanent LED colors and motion glow. Status indications remain dim; HID reports can also change this setting.",
+    ),
+    "LED_STATUS_DIM_BRIGHTNESS": (
+        "Dim status brightness",
+        "Brightness for status indications and temporary animations when LED output is disabled (0–255).",
+    ),
+    "LED_RUNNING_COLOR": (
+        "Calibrated running color",
+        "LED color while running with calibration.",
+    ),
+    "LED_RUNNING_WITHOUT_CALIBRATION_COLOR": (
+        "Uncalibrated running color",
+        "LED color while running without calibration.",
+    ),
+    "LED_INPUT_GLOW_COLOR": (
+        "Motion glow color",
+        "Color used for movement feedback during normal running.",
+    ),
+    "LED_INPUT_GLOW_MIN_BRIGHTNESS": (
+        "Motion glow minimum",
+        "Lowest brightness during motion glow (0–255).",
+    ),
+    "LED_INPUT_GLOW_MAX_BRIGHTNESS": (
+        "Motion glow maximum",
+        "Highest brightness during motion glow (0–255).",
+    ),
+    "DEADZONE_TRANSLATION_THRESHOLD": (
+        "Translation deadzone",
+        "Ignore small normalized X/Y/Z movement below this magnitude (0–0.95).",
+    ),
+    "DEADZONE_ROTATION_THRESHOLD": (
+        "Rotation deadzone",
+        "Ignore small normalized Rx/Ry/Rz movement below this magnitude (0–0.95).",
+    ),
+    "ISOLATION_POWER": (
+        "Motion isolation curve",
+        "Emphasize dominant motion and suppress smaller secondary axes; higher values increase isolation.",
+    ),
+    "EKF_PROCESS_NOISE_STD": (
+        "EKF process noise",
+        "Higher values respond faster to model changes but add noise.",
+    ),
+    "EKF_SENSOR_NOISE_STD": (
+        "EKF sensor noise",
+        "Higher values make output smoother and reduce trust in sensor readings.",
+    ),
+    "RUNNING_STATE_INACTIVITY_TIMEOUT_MS": (
+        "Inactivity sleep timeout",
+        "Milliseconds of inactivity before sleep; 0 disables inactivity sleep.",
+    ),
+    "AXIS_LIMIT": (
+        "HID axis limit",
+        "Clamp each HID output axis to this magnitude (1–350).",
+    ),
+    **{
+        f"NORMALIZATION_{axis}_{bound}": (
+            f"{axis.title()}{'+' if bound == 'MAX' else '−'} "
+            f"{'translation' if axis in 'XYZ' else 'rotation'} range",
+            f"{'Positive' if bound == 'MAX' else 'Negative'} {axis.title()} "
+            f"{'travel' if axis in 'XYZ' else 'rotation'} needed to reach normalized "
+            f"{'+1' if bound == 'MAX' else '-1'} ({'mm' if axis in 'XYZ' else 'degrees'}).",
+        )
+        for axis in ("X", "Y", "Z", "RX", "RY", "RZ")
+        for bound in ("MAX", "MIN")
+    },
+}
+NORMALIZATION_GROUPS = (
+    ("Translation", (("X", "X"), ("Y", "Y"), ("Z", "Z"))),
+    ("Rotation", (("RX", "Rx"), ("RY", "Ry"), ("RZ", "Rz"))),
+)
 
 
 class DashboardRequestHandler(WSGIRequestHandler):
@@ -35,27 +119,152 @@ def setting_control(name, kind):
     """Create a setting input using its device type."""
     identifier = {"type": "setting", "name": name}
     if kind == "bool":
-        return dcc.Dropdown(
+        return dcc.RadioItems(
             id=identifier, options=[{"label": "Off", "value": False}, {"label": "On", "value": True}],
-            clearable=False,
+            inline=True, className="boolean-toggle",
         )
     if kind == "rgb24":
-        return dcc.Input(id=identifier, type="text", placeholder="RRGGBB", debounce=True)
+        return dcc.Input(
+            id=identifier, type="color", value="#000000", className="color-picker",
+        )
     return dcc.Input(id=identifier, type="number", debounce=True)
 
 
-def graph(history, source):
+def setting_tooltip(name):
+    """Return a concise description and the matching wire-protocol commands."""
+    _, description = SETTING_METADATA[name]
+    return (
+        f"{description}\n"
+        f"GET_PARAMETER {name}\n"
+        f"SET_PARAMETER {name}=<value>"
+    )
+
+
+def setting_help(name):
+    """Create the existing description and protocol-command tooltip for a setting."""
+    _, description = SETTING_METADATA[name]
+    return html.Details([
+        html.Summary("?", title="Show setting details", **{"aria-label": "Setting details"}),
+        html.Div([
+            html.P(description),
+            html.Code(f"GET_PARAMETER {name}"),
+            html.Code(f"SET_PARAMETER {name}=<value>"),
+        ], className="setting-tooltip-content"),
+    ], className="setting-help")
+
+
+def setting_field(name, kind):
+    """Create one labeled setting control with protocol details on hover."""
+    label, _ = SETTING_METADATA[name]
+    return html.Div([
+        html.Div([
+            html.Label(label),
+            setting_help(name),
+        ], className="setting-heading"),
+        setting_control(name, kind),
+    ], className="setting-field")
+
+
+def normalization_control_cell(name):
+    """Create a compact, accessibly labeled normalization input with its tooltip."""
+    label, _ = SETTING_METADATA[name]
+    return html.Div([
+        html.Label([
+            setting_control(name, PARAMETER_TYPES[name]),
+            html.Span(label, className="visually-hidden"),
+        ], className="normalization-input-label"),
+        setting_help(name),
+    ], className="normalization-setting")
+
+
+def motion_settings_fields():
+    """Group directional normalization values into compact translation and rotation tables."""
+    normalization_groups = []
+    normalization_names = set()
+    for title, axes in NORMALIZATION_GROUPS:
+        rows = []
+        for axis, label in axes:
+            positive = f"NORMALIZATION_{axis}_MAX"
+            negative = f"NORMALIZATION_{axis}_MIN"
+            normalization_names.update((positive, negative))
+            rows.append(html.Tr([
+                html.Th(label, scope="row"),
+                html.Td(normalization_control_cell(positive)),
+                html.Td(normalization_control_cell(negative)),
+            ]))
+        normalization_groups.append(html.Div([
+            html.H3(title),
+            html.Table([
+                html.Thead(html.Tr([
+                    html.Th("Axis", scope="col"),
+                    html.Th("Positive (+)", scope="col"),
+                    html.Th("Negative (−)", scope="col"),
+                ])),
+                html.Tbody(rows),
+            ], className="normalization-table"),
+        ], className="normalization-group"))
+
+    other_fields = [
+        setting_field(name, kind)
+        for name, kind in PARAMETER_TYPES.items()
+        if setting_group(name) == "Motion and filtering" and name not in normalization_names
+    ]
+    return [
+        html.Div(normalization_groups, className="normalization-groups"),
+        html.Div(other_fields, className="motion-extra-settings"),
+    ]
+
+
+def setting_value_from_control(name, value):
+    """Convert a dashboard control value to the device's setting representation."""
+    if PARAMETER_TYPES[name] != "rgb24" or value is None:
+        return value
+    digits = value[1:] if isinstance(value, str) and value.startswith("#") else ""
+    if len(digits) != 6 or any(character not in "0123456789abcdefABCDEF" for character in digits):
+        raise ValueError(f"{name} must be a six-digit color.")
+    return digits.upper()
+
+
+def setting_value_to_control(name, value):
+    """Convert a device setting value to the dashboard control representation."""
+    if PARAMETER_TYPES[name] == "rgb24" and value is not None:
+        digits = value if isinstance(value, str) else ""
+        if len(digits) != 6 or any(character not in "0123456789abcdefABCDEF" for character in digits):
+            raise ValueError(f"{name} must be six hexadecimal characters (RRGGBB).")
+        return f"#{digits.upper()}"
+    return value
+
+
+def graph(history, source, theme="light", hid_source="filtered"):
     """Create a plot of sampled snapshots without treating missing axes as zero."""
+    plot_colors = {
+        "light": {
+            "paper": "#f4f6f8", "plot": "#ffffff", "text": "#26313d",
+            "muted": "#657382", "frame": "#9aa6b2", "grid": "#e1e6eb",
+            "series": {"x": "#527f9f", "y": "#b86f69", "z": "#638873"},
+        },
+        "dark": {
+            "paper": "#20262e", "plot": "#292f38", "text": "#e6eaf0",
+            "muted": "#a9b4c0", "frame": "#697684", "grid": "#39434e",
+            "series": {"x": "#83afd0", "y": "#d18c85", "z": "#8bb79a"},
+        },
+    }["dark" if theme == "dark" else "light"]
     if source == "sensor":
         keys = [f"s{index}_{axis}" for index in (1, 2, 3) for axis in "xyz"]
         title, units = "Raw sensors", "mT"
         figure = make_subplots(rows=1, cols=3, shared_yaxes=True,
                                subplot_titles=("Sensor 1", "Sensor 2", "Sensor 3"))
     else:
-        keys = [f"{prefix}_{axis}" for prefix in ("filtered", "hid") for axis in ("x", "y", "z", "rx", "ry", "rz")]
-        title, units = "Filtered and last queued HID axes", "axis value"
+        keys = [f"{hid_source}_{axis}" for axis in ("x", "y", "z", "rx", "ry", "rz")]
+        title, units = (
+            ("Filtered axes", "normalized value")
+            if hid_source == "filtered"
+            else ("Queued HID axes", "HID report value")
+        )
         figure = go.Figure()
     shown_axes = set()
+    plotted_sensor_columns = set()
+    sample_times = [sample["time"] for _, sample in history]
     for key in keys:
         points = []
         for _, sample in history:
@@ -64,7 +273,11 @@ def graph(history, source):
                 "hid_age_ms" if key.startswith("hid_") else "filtered_age_ms"
             )
             try:
-                value = float(values[key]) if not key.startswith("hid_") or values.get("hid_valid") == "1" else None
+                value = (
+                    float(values[key])
+                    if not key.startswith("hid_") or values.get("hid_valid") == "1"
+                    else None
+                )
                 if value is not None and not math.isfinite(value):
                     value = None
             except (KeyError, TypeError, ValueError):
@@ -80,24 +293,79 @@ def graph(history, source):
                 hovertemplate="%{x}<br>%{y}<br>age: %{customdata[0]} ms"
                               "<br>state: %{customdata[1]}<br>sensor status: %{customdata[2]}<extra>%{fullData.name}</extra>",
                 name=key, uid=key, mode="lines", connectgaps=False,
-                visible="legendonly" if key.startswith("hid_") else True,
-                yaxis="y2" if key.startswith("hid_") else "y",
             )
             if source == "sensor":
                 axis = key[-1]
                 trace.update(name=axis.upper(), legendgroup=axis, showlegend=axis not in shown_axes,
-                             line={"color": {"x": "#1f77b4", "y": "#d62728", "z": "#2ca02c"}[axis]})
+                             line={"color": plot_colors["series"][axis]})
                 shown_axes.add(axis)
-                figure.add_trace(trace, row=1, col=int(key[1]))
+                column = int(key[1])
+                figure.add_trace(trace, row=1, col=column)
+                plotted_sensor_columns.add(column)
             else:
+                axis = key.rsplit("_", 1)[1]
+                trace.update(name=axis.upper() if len(axis) == 1 else axis.title())
                 figure.add_trace(trace)
-    figure.update_layout(title=title, yaxis_title=units, uirevision=source)
-    figure.update_xaxes(title_text="Poll time (UTC)")
-    if source == "hid":
-        figure.update_layout(
-            yaxis_title="Filtered (normalized)",
-            yaxis2={"title": "HID report", "overlaying": "y", "side": "right"},
-        )
+    if source == "sensor":
+        for column in (1, 2, 3):
+            if column not in plotted_sensor_columns:
+                figure.add_trace(go.Scattergl(
+                    x=sample_times, y=[None] * len(sample_times), mode="lines",
+                    showlegend=False, hoverinfo="skip",
+                ), row=1, col=column)
+    elif not figure.data:
+        figure.add_trace(go.Scattergl(
+            x=sample_times, y=[None] * len(sample_times), mode="lines",
+            showlegend=False, hoverinfo="skip",
+        ))
+    empty_range_end = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    empty_time_range = [
+        (empty_range_end - timedelta(minutes=1)).isoformat(),
+        empty_range_end.isoformat(),
+    ]
+    figure.update_layout(
+        title=title, yaxis_title=units,
+        paper_bgcolor=plot_colors["paper"], plot_bgcolor=plot_colors["plot"],
+        font={"color": plot_colors["text"]},
+        legend={
+            "font": {"color": plot_colors["text"]},
+            "bgcolor": plot_colors["plot"],
+            "bordercolor": plot_colors["frame"],
+            "borderwidth": 1,
+            "orientation": "h", "x": 0, "xanchor": "left",
+            "y": 1, "yanchor": "top",
+        },
+        uirevision=f"{source}-{hid_source}-{'data' if history else 'empty'}",
+        template="plotly_dark" if theme == "dark" else "plotly_white",
+    )
+    axis_style = {
+        "showline": True,
+        "mirror": True,
+        "linewidth": 1,
+        "linecolor": plot_colors["frame"],
+        "ticks": "inside",
+        "ticklen": 6,
+        "tickwidth": 1,
+        "tickcolor": plot_colors["frame"],
+        "tickfont": {"color": plot_colors["muted"]},
+        "gridcolor": plot_colors["grid"],
+        "zerolinecolor": plot_colors["grid"],
+        "minor": {
+            "ticks": "inside", "ticklen": 3, "tickcolor": plot_colors["frame"],
+            "showgrid": False,
+        },
+    }
+    figure.update_xaxes(
+        type="date",
+        range=empty_time_range if not history else None,
+        tickformat="%H:%M:%S", tickangle=0, nticks=6,
+        automargin=True, **axis_style,
+    )
+    if source == "sensor":
+        figure.update_xaxes(title_text="Time", row=1, col=2)
+    else:
+        figure.update_xaxes(title_text="Time")
+    figure.update_yaxes(automargin=True, **axis_style)
     return figure
 
 
@@ -153,51 +421,97 @@ def create_app(controller=None):
     controller = controller or DeviceController()
     app = Dash(__name__, title="CAD Mouse MK2")
     groups = ("LED", "Motion and filtering", "Power")
-    fields = [
-        html.Details([
-            html.Summary(group),
-            html.Div([
-                html.Div([html.Label(name, style={"display": "block"}), setting_control(name, kind)])
+    fields = []
+    for group in groups:
+        motion_group = group == "Motion and filtering"
+        group_fields = (
+            motion_settings_fields()
+            if motion_group
+            else [
+                setting_field(name, kind)
                 for name, kind in PARAMETER_TYPES.items() if setting_group(name) == group
-            ], style={"display": "grid", "gridTemplateColumns": "repeat(auto-fit, minmax(270px, 1fr))",
-                      "gap": "0.75rem", "padding": "1rem 0"}),
-        ], open=True)
-        for group in groups
-    ]
+            ]
+        )
+        field_class = "settings-group-fields motion-settings-fields" if motion_group else "settings-group-fields"
+        fields.append(html.Details([
+            html.Summary(group, className="settings-group-heading"),
+            html.Div(group_fields, className=field_class),
+        ], className="settings-group", open=False))
     app.layout = html.Main([
-        html.H1("CAD Mouse MK2"),
-        html.P("Local development dashboard. Select the settings CDC port or use auto-connect."),
+        html.Div([
+            html.Div([
+                html.H1("CAD Mouse MK2"),
+                html.P("Local development dashboard. Select the settings CDC port or use auto-connect."),
+            ]),
+            html.Div([
+                html.Button(
+                    "◐", id="theme-auto", type="button", title="Auto — follow system preference",
+                    className="theme-option", **{"aria-label": "Auto theme", "aria-pressed": True},
+                ),
+                html.Button(
+                    "☼", id="theme-light", type="button", title="Light theme",
+                    className="theme-option", **{"aria-label": "Light theme", "aria-pressed": False},
+                ),
+                html.Button(
+                    "☾", id="theme-dark", type="button", title="Dark theme",
+                    className="theme-option", **{"aria-label": "Dark theme", "aria-pressed": False},
+                ),
+            ], className="theme-control", role="group", **{"aria-label": "Color theme"}),
+        ], className="dashboard-header"),
+        dcc.Store(id="theme-mode", data="auto"),
+        dcc.Store(id="resolved-theme", data="light"),
         html.Section([
-            html.H2("Connection"),
-            html.Button("Refresh ports", id="refresh-ports"),
-            html.Button("Probe USB ports", id="probe-ports"),
-            html.Button("Auto-connect", id="auto-connect"),
-            dcc.ConfirmDialog(
-                id="confirm-probe",
-                message="Open and send IDENTIFY to USB serial ports? This can affect unrelated devices.",
-            ),
-            dcc.ConfirmDialog(
-                id="confirm-auto-connect",
-                message="Probe USB serial ports and connect to a unique match? "
-                        "This can affect unrelated devices.",
-            ),
-            html.Div(id="probe-status"),
-            dcc.Dropdown(id="port", placeholder="Select a serial port"),
-            html.Button("Connect", id="connect"),
-            html.Button("Disconnect", id="disconnect"),
-            html.Div(id="connection-status"),
+            html.Div([
+                html.Div([
+                    html.Details([
+                        html.Summary("Connect or change device"),
+                        html.Div([
+                            html.Button("Refresh ports", id="refresh-ports"),
+                            html.Button("Probe USB ports", id="probe-ports"),
+                            html.Button("Auto-connect", id="auto-connect", className="primary-action"),
+                        ], className="connection-tools"),
+                        dcc.ConfirmDialog(
+                            id="confirm-probe",
+                            message="Open and send IDENTIFY to USB serial ports? This can affect unrelated devices.",
+                        ),
+                        dcc.ConfirmDialog(
+                            id="confirm-auto-connect",
+                            message="Probe USB serial ports and connect to a unique match? "
+                                    "This can affect unrelated devices.",
+                        ),
+                        html.Div(id="probe-status", className="probe-status"),
+                        html.Div([
+                            dcc.Dropdown(
+                                id="port", placeholder="Select a serial port", searchable=False,
+                            ),
+                            html.Button("Connect", id="connect", className="primary-action"),
+                        ], className="connection-select"),
+                    ], id="connection-panel", className="connection-panel", open=True),
+                    html.Div([
+                        html.Div(id="connection-status", className="connection-status"),
+                        html.Button("Disconnect", id="disconnect", disabled=True),
+                    ], className="connection-state"),
+                ], className="connection-layout"),
+                html.Aside([
+                    html.H2("Last action"),
+                    html.Pre(id="action-status"),
+                ], className="action-feedback"),
+            ], className="connection-and-feedback"),
         ]),
-        html.Section([
-            html.H2("Runtime settings"),
+        dcc.Store(id="connection-status-state"),
+        html.Details([
+            html.Summary("Runtime settings", className="settings-panel-heading"),
             html.P("Changes are saved to the device only when Apply is pressed. Colors use RRGGBB."),
-            html.Button("Read settings", id="read-settings"),
-            html.Button("Apply changes", id="apply-settings"),
-            html.Button("Download settings JSON", id="download-settings"),
+            html.Div([
+                html.Button("Read settings", id="read-settings"),
+                html.Button("Apply changes", id="apply-settings", className="primary-action"),
+                html.Button("Download settings JSON", id="download-settings"),
+                dcc.Upload(html.Button("Load JSON into form"), id="upload-settings", multiple=False),
+            ], className="settings-actions"),
             dcc.Download(id="download"),
-            dcc.Upload(html.Button("Load JSON into form"), id="upload-settings", multiple=False),
             dcc.Store(id="loaded-settings"),
-            *fields,
-        ]),
+            html.Div(fields, className="settings-groups"),
+        ], id="settings-panel", className="settings-panel", open=True),
         html.Section([
             html.H2("Calibration and maintenance"),
             html.Button("Calibration status", id="calibration-status"),
@@ -205,7 +519,7 @@ def create_app(controller=None):
             html.Button("Start calibration", id="calibration-start"),
             dcc.ConfirmDialog(id="confirm-calibration", message="Start calibration and save the result?"),
             dcc.Dropdown(
-                id="maintenance-action", placeholder="Select a maintenance action",
+                id="maintenance-action", placeholder="Select a maintenance action", searchable=False,
                 options=[
                     {"label": "Reset runtime defaults", "value": "reset-runtime-defaults"},
                     {"label": "Clear calibration", "value": "clear-calibration"},
@@ -221,26 +535,114 @@ def create_app(controller=None):
         ]),
         html.Section([
             html.H2("Live snapshots"),
-            html.Label("Poll interval (seconds, 0.2–10)"),
-            dcc.Input(id="interval", type="number", min=0.2, max=10, step=0.1, value=1),
-            html.Label("Rolling window (minutes, 1–60)"),
-            dcc.Input(id="window", type="number", min=1, max=60, step=1, value=1),
-            html.Button("Start / update monitoring", id="monitor-start"),
-            html.Button("Stop monitoring", id="monitor-stop"),
             html.P("These are polled snapshots, not a stream. Ages are reported at the last poll. "
                    "HID values are the last queued report and can remain unchanged when idle."),
             html.Div(id="telemetry-status"),
-            html.Div(id="latest-values", style={
-                "display": "flex", "flexWrap": "wrap", "gap": "1rem 2rem",
-                "overflowX": "auto",
-            }),
+            html.Div([
+                html.Div([
+                    html.Label("Poll interval (seconds, 0.1–10)"),
+                    dcc.Input(
+                        id="interval", type="number", min=MIN_POLL_INTERVAL_SECONDS,
+                        max=MAX_POLL_INTERVAL_SECONDS, step=0.1, value=1,
+                    ),
+                ], className="monitoring-field"),
+                html.Div([
+                    html.Label("Rolling window (minutes, 1–60)"),
+                    dcc.Input(id="window", type="number", min=1, max=60, step=1, value=1),
+                ], className="monitoring-field"),
+                html.Div([
+                    html.Button("Start / update monitoring", id="monitor-start"),
+                    html.Button("Stop monitoring", id="monitor-stop"),
+                ], className="monitoring-actions"),
+            ], className="monitoring-controls"),
             dcc.Graph(id="sensor-graph", figure=graph([], "sensor")),
+            html.Div([
+                html.Label("Display"),
+                dcc.RadioItems(
+                    id="hid-source",
+                    options=[
+                        {"label": "Filtered", "value": "filtered"},
+                        {"label": "HID", "value": "hid"},
+                    ],
+                    value="filtered", inline=True, className="plot-source-toggle",
+                ),
+            ], className="plot-source-control"),
             dcc.Graph(id="hid-graph", figure=graph([], "hid")),
+                html.Div(id="latest-values", style={
+                    "display": "flex", "flexWrap": "wrap", "gap": "1rem 2rem",
+                    "overflowX": "auto",
+                }),
             dcc.Interval(id="display-tick", interval=1000),
         ]),
-        html.H2("Last action"),
-        html.Pre(id="action-status"),
-    ], style={"maxWidth": "1200px", "margin": "auto", "fontFamily": "sans-serif"})
+    ], id="dashboard", className="theme-auto")
+
+    @app.callback(
+        Output("theme-mode", "data"),
+        Input("theme-auto", "n_clicks"),
+        Input("theme-light", "n_clicks"),
+        Input("theme-dark", "n_clicks"),
+        prevent_initial_call=True,
+    )
+    def choose_theme(_auto, _light, _dark):
+        return {"theme-auto": "auto", "theme-light": "light", "theme-dark": "dark"}[ctx.triggered_id]
+
+    app.clientside_callback(
+        """function(mode) {
+            const preference = window.matchMedia("(prefers-color-scheme: dark)");
+            window.cadmouseThemeMode = mode;
+            if (!window.cadmouseThemeListenerInstalled) {
+                preference.addEventListener("change", function(event) {
+                    if (window.cadmouseThemeMode === "auto") {
+                        window.dash_clientside.set_props("resolved-theme", {
+                            data: event.matches ? "dark" : "light"
+                        });
+                    }
+                });
+                window.cadmouseThemeListenerInstalled = true;
+            }
+            return mode === "auto" ? (preference.matches ? "dark" : "light") : mode;
+        }""",
+        Output("resolved-theme", "data"),
+        Input("theme-mode", "data"),
+    )
+
+    @app.callback(
+        Output("dashboard", "className"),
+        Output("theme-auto", "className"),
+        Output("theme-light", "className"),
+        Output("theme-dark", "className"),
+        Output("theme-auto", "aria-pressed"),
+        Output("theme-light", "aria-pressed"),
+        Output("theme-dark", "aria-pressed"),
+        Input("theme-mode", "data"),
+    )
+    def set_theme_class(mode):
+        classes = {
+            theme: "theme-option active" if mode == theme else "theme-option"
+            for theme in ("auto", "light", "dark")
+        }
+        return (
+            f"theme-{mode}", classes["auto"], classes["light"], classes["dark"],
+            mode == "auto", mode == "light", mode == "dark",
+        )
+
+    @app.callback(
+        Output("connection-panel", "open"),
+        Output("connection-status-state", "data"),
+        Input("connection-status", "children"),
+        State("connection-panel", "open"),
+        State("connection-status-state", "data"),
+    )
+    def update_connection_panel(status, is_open, previous_status):
+        if not isinstance(status, str):
+            return no_update, previous_status
+        if status == previous_status:
+            return no_update, previous_status
+        if status == "Disconnected" or status.startswith("Disconnected:"):
+            return True, status
+        if status.startswith("Connected:"):
+            return False, status
+        return no_update, status
 
     @app.callback(
         Output("confirm-calibration", "displayed"), Input("calibration-start", "n_clicks"),
@@ -316,25 +718,45 @@ def create_app(controller=None):
                _maintenance, _start, _stop, upload, _download, port, maintenance,
                interval, window, loaded, ids, values):
         trigger = ctx.triggered_id
+        connection_succeeded = False
+        connection_port = None
         try:
-            inputs = {identifier["name"]: value for identifier, value in zip(ids, values)}
+            form_values = {identifier["name"]: value for identifier, value in zip(ids, values)}
+            setting_values = {
+                name: setting_value_from_control(name, value) for name, value in form_values.items()
+            }
             if trigger == "connect":
                 result = controller.call("connect", port)
-                return result, None, [None] * len(ids), no_update, no_update
+                connection_succeeded = True
+                connection_port = port
+                settings = controller.call("settings")
+                return (f"{result}\nSettings loaded.", settings, [
+                    setting_value_to_control(item["name"], settings.get(item["name"])) for item in ids
+                ], no_update, no_update)
             if trigger == "confirm-auto-connect":
                 result = controller.call("auto-connect")
-                return (f"Connected: {result['port']}\nProbe results: {json.dumps(result['results'])}",
-                        None, [None] * len(ids), no_update, result["port"])
+                connection_succeeded = True
+                connection_port = result["port"]
+                settings = controller.call("settings")
+                return (f"Connected: {connection_port}\nSettings loaded.\n"
+                        f"Probe results: {json.dumps(result['results'])}", settings, [
+                            setting_value_to_control(item["name"], settings.get(item["name"]))
+                            for item in ids
+                        ], no_update, connection_port)
             if trigger == "disconnect":
                 return controller.call("disconnect"), None, [None] * len(ids), no_update, no_update
             if trigger == "read-settings":
                 settings = controller.call("settings")
                 return ("Settings read from device.", settings,
-                        [settings.get(item["name"]) for item in ids], no_update, no_update)
+                        [setting_value_to_control(item["name"], settings.get(item["name"]))
+                         for item in ids], no_update, no_update)
             if trigger == "apply-settings":
                 if loaded is None:
                     raise ValueError("Read settings before applying changes.")
-                patch = {key: value for key, value in inputs.items() if key in loaded and value != loaded[key]}
+                patch = {
+                    key: value for key, value in setting_values.items()
+                    if key in loaded and value != loaded[key]
+                }
                 if not patch:
                     raise ValueError("No settings have changed.")
                 applied = controller.call("apply", patch)
@@ -343,7 +765,7 @@ def create_app(controller=None):
                 except (RuntimeError, ValueError, OSError) as error:
                     raise RuntimeError(f"Settings applied: {json.dumps(applied)}; readback failed: {error}") from error
                 return f"Applied and read back: {json.dumps(applied)}", settings, [
-                    settings.get(item["name"]) for item in ids
+                    setting_value_to_control(item["name"], settings.get(item["name"])) for item in ids
                 ], no_update, no_update
             if trigger in ("calibration-status", "calibration-data", "confirm-calibration"):
                 name = {"calibration-status": "status", "calibration-data": "data",
@@ -366,9 +788,11 @@ def create_app(controller=None):
                 unknown = set(patch) - set(PARAMETER_TYPES)
                 if unknown:
                     raise ValueError(f"Unknown settings: {', '.join(sorted(unknown))}")
-                inputs.update(patch)
+                form_values.update({
+                    key: setting_value_to_control(key, value) for key, value in patch.items()
+                })
                 return "Loaded into form; press Apply to write.", no_update, [
-                    inputs.get(item["name"]) for item in ids
+                    form_values.get(item["name"]) for item in ids
                 ], no_update, no_update
             elif trigger == "download-settings":
                 settings = controller.call("settings")
@@ -380,6 +804,12 @@ def create_app(controller=None):
             return (json.dumps(result, indent=2) if isinstance(result, dict) else result,
                     no_update, [no_update] * len(ids), no_update, no_update)
         except (RuntimeError, ValueError, OSError, TypeError, binascii.Error) as error:
+            if connection_succeeded:
+                status = f"Connected to {connection_port}, but settings could not be read: {error}"
+                port_value = connection_port if trigger == "confirm-auto-connect" else no_update
+                return status, None, [None] * len(ids), no_update, port_value
+            if trigger == "connect" and controller.snapshot()["port"] is None:
+                return f"Error: {error}", None, [None] * len(ids), no_update, no_update
             return (f"Error: {error}", None if trigger == "apply-settings" else no_update,
                     [no_update] * len(ids), no_update, no_update)
 
@@ -387,9 +817,12 @@ def create_app(controller=None):
         Output("connection-status", "children"), Output("telemetry-status", "children"),
         Output("latest-values", "children"), Output("sensor-graph", "figure"),
         Output("hid-graph", "figure"), Output("display-tick", "interval"),
+        Output("disconnect", "disabled"), Output("disconnect", "style"),
         Input("display-tick", "n_intervals"), Input("action-status", "children"),
+        Input("resolved-theme", "data"),
+        Input("hid-source", "value"),
     )
-    def display(_tick, _action):
+    def display(_tick, _action, resolved_theme, hid_source):
         state = controller.snapshot()
         errors = "; ".join(f"{key}: {value}" for key, value in state["errors"].items())
         status = "Monitoring" if state["monitoring"] else "Monitoring stopped"
@@ -397,8 +830,10 @@ def create_app(controller=None):
             status += f" — {errors}"
         return (
             state["status"], status, live_values(state["latest"], state["latest_at"]),
-            graph(state["history"]["sensor"], "sensor"), graph(state["history"]["hid"], "hid"),
+            graph(state["history"]["sensor"], "sensor", resolved_theme),
+            graph(state["history"]["hid"], "hid", resolved_theme, hid_source),
             round(state["interval"] * 1000) if state["monitoring"] else 1000,
+            state["port"] is None, {"display": "none"} if state["port"] is None else {},
         )
 
     return app

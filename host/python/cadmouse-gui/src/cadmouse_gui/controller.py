@@ -12,6 +12,10 @@ from cadmouse.discovery import usb_ports
 from cadmouse.transport import ProtocolError, serial
 
 
+MIN_POLL_INTERVAL_SECONDS = 0.1
+MAX_POLL_INTERVAL_SECONDS = 10.0
+
+
 class DeviceController:
     """Own a device session on a worker thread and collect telemetry snapshots."""
 
@@ -144,8 +148,8 @@ class DeviceController:
                 return "Monitoring stopped"
             self._require_session()
             interval, minutes = float(interval), float(minutes)
-            if not 0.2 <= interval <= 10 or not 1 <= minutes <= 60:
-                raise ValueError("Polling interval must be 0.2–10 seconds and history 1–60 minutes.")
+            if not MIN_POLL_INTERVAL_SECONDS <= interval <= MAX_POLL_INTERVAL_SECONDS or not 1 <= minutes <= 60:
+                raise ValueError("Polling interval must be 0.1–10 seconds and history 1–60 minutes.")
             with self._lock:
                 self._interval = interval
                 self._window = minutes * 60
