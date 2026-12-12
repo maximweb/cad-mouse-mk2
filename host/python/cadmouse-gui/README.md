@@ -26,6 +26,11 @@ workers against the same port.
 
 ## Use
 
+Choose a theme with the Auto, Light, or Dark icon button in the top-right;
+hover or focus an icon to see its label. Auto follows the browser's
+light/dark preference. RGB LED settings use the native color picker; settings
+files and the device protocol continue to use six-digit `RRGGBB` values.
+
 1. Select **Refresh ports**, choose the settings CDC port, and connect.
    Listing does not open ports. Alternatively, **Auto-connect** asks for
    confirmation, probes USB serial ports, and connects if exactly one
@@ -33,25 +38,43 @@ workers against the same port.
    finish, select a port manually. **Probe USB ports** lists results without
    connecting. Both probes can reset or otherwise affect unrelated devices;
    disconnect first. Nonresponsive or busy ports cannot be identified, and
-   ports without USB metadata can still be selected manually.
-2. Read settings, edit the desired fields, and choose **Apply changes**.
+   ports without USB metadata can still be selected manually. The connection
+   panel collapses after connecting; click its summary to reopen it.
+   The Disconnect button is shown only while connected, and recent action
+   results appear beside the connection controls.
+2. Connecting manually or with **Auto-connect** reads all runtime settings
+   once and fills the form. Use **Read settings** to refresh them later. Runtime
+   settings and their LED, motion/filtering, and power groups can be collapsed
+   independently. Setting labels are descriptive; hover or click the `?` beside a
+   setting to see its brief description and exact `GET_PARAMETER` /
+   `SET_PARAMETER` commands. Edit the desired fields and choose **Apply changes**.
+   Per-axis normalization bounds are arranged in Translation and Rotation tables,
+   with one row per axis and positive/negative columns.
+   Boolean settings use Off/On segmented controls. Current dropdowns omit the
+   search field; it can be enabled again if a future list becomes large.
    The device persists successful changes. A failed multi-setting write can be
    partially applied; the error identifies completed writes and the uncertain
    setting. Read settings again before retrying.
 3. Use calibration status/data or the confirmed calibration and maintenance
    actions as needed. Settings JSON can be downloaded or loaded into the form;
    loading does not write until Apply is pressed.
-4. Start monitoring and choose the polling interval (0.2–10 seconds) and rolling
-   window (1–60 minutes; default 1 minute). Stop monitoring explicitly when no
-   longer needed.
+4. Start monitoring and choose the polling interval (0.1–10 seconds, up to
+   10 polls per second) and rolling window (1–60 minutes; default 1 minute).
+   Each poll requests sensor and HID snapshots sequentially. Stop monitoring
+   explicitly when no longer needed.
 
 Raw sensor and filtered/HID plots show polled snapshots, not a sensor stream.
 The sensor values are in mT, with a separate subplot for each sensor.
 The readings and plots refresh at the selected polling interval while monitoring
 is active; actual timing depends on serial response and browser rendering.
-Filtered axes and last queued HID axes use separate vertical scales. HID traces
-are hidden by default; click their legend entries to show them. Both sets remain
-visible in the live values.
+The filtered/HID plot has a single vertical axis and an external toggle to show
+either the filtered axes or the last queued HID axes. Its legend uses concise
+axis names on an opaque background. It sits inside the plot area with its top
+and left borders aligned to the plot frame. The time axis uses consistent
+time-only labels, including before the first sample; all three sensor subplots
+remain visible while waiting for monitoring data. Polling controls are above
+the plots, side by side on wide screens and stacked on narrow screens. Tabular
+sensor, filtered, and HID readings follow the plots.
 The last queued HID report is not proof of host receipt. `hid_valid=0` means
 no HID report has been queued and HID axes are not plotted. The current state,
 sensor status, and ages are shown with each last poll; ages are as reported at
