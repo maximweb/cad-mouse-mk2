@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cadmouse-gui"
+version = "0.1.0"
+description = "Local dashboard for the CAD Mouse MK2"
+requires-python = ">=3.9"
+dependencies = ["cadmouse>=0.1.0", "dash>=3", "plotly>=5"]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[project.scripts]
+cadmouse-gui = "cadmouse_gui.app:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "../cadmouse/src"]

@@ -10,6 +10,8 @@ except ImportError as error:
     raise SystemExit("Install pyserial in the project venv: python -m pip install pyserial") from error
 
 from .transport import DEVICE_ID, PROTOCOL_VERSION, ProtocolError, exchange, open_port
+from .settings import parse_settings, prepare_patch, verify_set_response
+from .maintenance import maintenance_request
 
 PRODUCT_NAME = "SpaceMouse Compact"
 USB_VID = 0x256F
@@ -149,7 +151,7 @@ class DeviceSession:
     def __init__(self, port):
         self.port = port
         self.connection = None
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
 
     def connect(self):
         with self._lock:
@@ -176,8 +178,68 @@ class DeviceSession:
                 self._close_connection()
                 raise
 
+    def get_settings(self):
+        """Return the device's current runtime settings as Python values."""
+        return parse_settings(self.request("GET_SETTINGS"))
+
+    def apply_settings(self, patch):
+        """Validate and apply a settings patch without interleaving requests.
+
+        Raises:
+            PartialApplyError: A write failed or its result could not be verified.
+            ValueError: The patch is invalid before any write is attempted.
+        """
+        with self._lock:
+            current = self.get_settings()
+            assignments, unknown = prepare_patch(patch, current)
+            if unknown:
+                raise ValueError(f"unknown settings: {', '.join(unknown)}")
+            applied = {}
+            for name, expected, wire_value in assignments:
+                try:
+                    response = self.request(f"SET_PARAMETER {name}={wire_value}")
+                    verify_set_response(name, expected, response)
+                    applied[name] = response[name]
+                except (ProtocolError, TimeoutError, serial.SerialException, OSError) as error:
+                    raise PartialApplyError(name, applied, error) from error
+            return applied
+
+    def telemetry(self, source):
+        """Return a raw sensor or filtered/HID diagnostic snapshot."""
+        commands = {"sensor": "GET_SENSOR_DATA", "hid": "GET_HID_DATA"}
+        if source not in commands:
+            raise ValueError(f"unknown telemetry source: {source}")
+        return self.request(commands[source])
+
+    def calibration(self, action):
+        """Start calibration or return its status or data."""
+        commands = {
+            "start": "START_CALIBRATION",
+            "status": "GET_CALIBRATION_STATUS",
+            "data": "GET_CALIBRATION_DATA",
+        }
+        if action not in commands:
+            raise ValueError(f"unknown calibration action: {action}")
+        return self.request(commands[action])
+
+    def maintenance(self, action, confirmed=False):
+        """Run a maintenance action, requiring confirmation when destructive."""
+        return self.request(maintenance_request(action, confirmed))
+
     def __enter__(self):
         return self.connect()
 
     def __exit__(self, exc_type, exc_value, traceback):
         self.close()
+
+
+class PartialApplyError(RuntimeError):
+    """A settings write failed after zero or more earlier writes succeeded."""
+
+    def __init__(self, name, applied, cause):
+        self.name = name
+        self.applied = dict(applied)
+        super().__init__(
+            f"failed to apply {name}; previously applied: {', '.join(applied) or 'none'}; "
+            f"the failed setting may have changed: {cause}"
+        )

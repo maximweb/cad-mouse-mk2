@@ -64,7 +64,11 @@ def user_config_path():
 
 
 def fetch_settings(connection):
-    response = exchange(connection, "GET_SETTINGS")
+    return parse_settings(exchange(connection, "GET_SETTINGS"))
+
+
+def parse_settings(response):
+    """Convert and validate a settings response into Python values."""
     if not REQUIRED_SNAPSHOT_KEYS.issubset(response):
         missing = sorted(REQUIRED_SNAPSHOT_KEYS.difference(response))
         raise ProtocolError(f"incomplete settings snapshot; missing: {', '.join(missing)}")
