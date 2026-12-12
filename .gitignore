@@ -1,3 +1,20 @@
 .pio
 .vscode
 .DS_Store
+/dev-docs/
+__pycache__/
+.pytest_cache/
+*.egg-info/
+
+# AI tool configuration is local; shared agent guidelines live in AGENTS.md
+/.github/copilot-instructions.md
+/.cursor/
+/.cursorrules
+/.clinerules
+/.cline/
+/.claude/
+/CLAUDE.md
+/.continue/
+/.windsurf/
+/.aider*
+/.codex/

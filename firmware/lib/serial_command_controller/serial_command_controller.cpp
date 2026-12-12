@@ -147,6 +147,16 @@ void SerialCommandController::processCommand(char* command)
         return;
     }
 
+    if (strcmp(command_name, "IDENTIFY") == 0) {
+        if (argument != nullptr || extra_argument != nullptr) {
+            sendError("INVALID_ARGUMENT");
+            return;
+        }
+        m_serial.print("OK DEVICE=CADMOUSE_MK2 PROTOCOL_VERSION=");
+        m_serial.println(PROTOCOL_VERSION);
+        return;
+    }
+
     if (strcmp(command_name, "GET_SETTINGS") == 0) {
         if (argument != nullptr || extra_argument != nullptr) {
             sendError("INVALID_ARGUMENT");

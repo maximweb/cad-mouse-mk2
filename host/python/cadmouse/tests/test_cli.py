@@ -1,0 +1,98 @@
+import json
+from unittest.mock import MagicMock
+
+import pytest
+
+from cadmouse import cli, discovery
+from cadmouse.transport import ProtocolError
+
+
+@pytest.fixture
+def connection(monkeypatch):
+    connection = MagicMock()
+    connection.__enter__.return_value = connection
+    monkeypatch.setattr(cli, "connect_settings_port", lambda *args: (connection, "port"))
+    return connection
+
+
+def set_exchange(monkeypatch, result=None, error=None):
+    mock = MagicMock(return_value=result, side_effect=error)
+    monkeypatch.setattr(cli, "exchange", mock)
+    return mock
+
+
+def test_telemetry_commands_request_the_selected_snapshot(connection, monkeypatch, capsys):
+    exchange = set_exchange(monkeypatch, {"state": "RUNNING", "s1_x": "1.25"})
+    assert cli.main(["telemetry", "sensor"]) == 0
+    exchange.assert_called_with(connection, "GET_SENSOR_DATA")
+    assert "state=RUNNING s1_x=1.25" in capsys.readouterr().out
+    assert cli.main(["telemetry", "hid"]) == 0
+    exchange.assert_called_with(connection, "GET_HID_DATA")
+
+
+def test_telemetry_reports_device_errors(connection, monkeypatch, capsys):
+    set_exchange(monkeypatch, error=ProtocolError("NO_DATA state=BOOT"))
+    assert cli.main(["telemetry", "hid"]) == 1
+    assert "NO_DATA state=BOOT" in capsys.readouterr().err
+
+
+def test_json_flag_works_before_or_after_subcommand_and_reports_errors(connection, monkeypatch, capsys):
+    set_exchange(monkeypatch, {"state": "RUNNING"})
+    for argv in (["--json", "telemetry", "hid"], ["telemetry", "hid", "--json"]):
+        assert cli.main(argv) == 0
+        assert json.loads(capsys.readouterr().out) == {"ok": True, "data": {"state": "RUNNING"}}
+    set_exchange(monkeypatch, error=ProtocolError("NO_DATA"))
+    assert cli.main(["telemetry", "hid", "--json"]) == 1
+    assert json.loads(capsys.readouterr().out) == {
+        "ok": False,
+        "error": {"code": "device_error", "message": "NO_DATA"},
+    }
+
+
+def test_ports_list_without_opening_ports(monkeypatch, capsys):
+    ports = [{"device": "COM7", "vid": None, "pid": None}]
+    open_port = MagicMock()
+    monkeypatch.setattr(cli, "list_candidate_ports", lambda: ports)
+    monkeypatch.setattr(discovery, "open_port", open_port)
+    assert cli.main(["ports", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"ok": True, "data": ports}
+    open_port.assert_not_called()
+
+
+def test_ports_default_output_is_a_readable_table(monkeypatch, capsys):
+    ports = [{"device": "COM7", "vid": 0x2E8A, "pid": 0x000A, "serial_number": None, "description": "Dev"}]
+    monkeypatch.setattr(cli, "list_candidate_ports", lambda: ports)
+    assert cli.main(["ports"]) == 0
+    out = capsys.readouterr().out
+    assert "2E8A:000A" in out
+    assert "{" not in out
+
+
+def test_probe_prompt_declines_and_requires_a_terminal(monkeypatch, capsys):
+    targets = [{"device": "usb", "vid": 1}]
+    probe = MagicMock(return_value=[])
+    monkeypatch.setattr(cli, "list_candidate_ports", lambda: targets)
+    monkeypatch.setattr(cli, "probe_ports", probe)
+    stdin = MagicMock()
+    monkeypatch.setattr("sys.stdin", stdin)
+
+    stdin.isatty.return_value = False
+    assert cli.main(["ports", "--probe"]) == 2
+    stdin.isatty.return_value = True
+    stdin.readline.return_value = "n\n"
+    assert cli.main(["ports", "--probe"]) == 2
+    probe.assert_not_called()
+    stdin.readline.return_value = "y\n"
+    assert cli.main(["ports", "--probe"]) == 0
+    probe.assert_called_once()
+
+
+def test_probe_all_includes_non_usb_ports(monkeypatch, capsys):
+    ports = [{"device": "bt", "vid": None}, {"device": "usb", "vid": 1}]
+    probe = MagicMock(return_value=[])
+    monkeypatch.setattr(cli, "list_candidate_ports", lambda: ports)
+    monkeypatch.setattr(cli, "probe_ports", probe)
+    assert cli.main(["ports", "--probe", "--yes", "--all"]) == 0
+    assert probe.call_args.args[0] == ports
+    assert cli.main(["ports", "--probe", "--yes"]) == 0
+    assert probe.call_args.args[0] == [ports[1]]
