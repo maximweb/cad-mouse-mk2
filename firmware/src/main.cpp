@@ -338,12 +338,13 @@ void loop()
                 PERFORMANCE_END(0, PerformanceProfiler::Section::CORE0_HANDOVER);
             }
 
-            if (now - stateMachine.get_last_filtered_data_received_time_ms() > RUNNING_STATE_READ_ERROR_TIMEOUT_MS) {
+            const bool wake_grace_active = sleepController.wakeGraceActive(now);
+            if (!wake_grace_active &&
+                now - stateMachine.get_last_filtered_data_received_time_ms() > RUNNING_STATE_READ_ERROR_TIMEOUT_MS) {
                 stateMachine.enter_SENSOR_ERROR();
                 break;
             }
 
-            const bool wake_grace_active = sleepController.wakeGraceActive(now);
             const uint32_t inactivity_timeout_ms = RuntimeSettings::instance().snapshot().running_state_inactivity_timeout_ms;
             const uint32_t idle_time_ms = now - hidController.get_last_report_time_ms();
             if (!wake_grace_active && inactivity_timeout_ms > 0 && idle_time_ms > inactivity_timeout_ms) {
