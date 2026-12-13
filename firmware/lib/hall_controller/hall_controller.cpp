@@ -219,6 +219,11 @@ bool HallSensorController::readSingleSensorRawFast(uint8_t sensorAddress, int16_
         return false; // I2C transmission error detected! Drop the packet.
     }
 
+    // The T flag in register 0x06 marks measurement data as invalid.
+    if ((b[6] & 0x10) != 0) {
+        return false;
+    }
+
     // 5. Parse the valid 12-bit signed data
     *outX = static_cast<int16_t>((b[0] << 8) | (b[4] & 0xF0)) >> 4;
     *outY = static_cast<int16_t>((b[1] << 8) | ((b[4] & 0x0F) << 4)) >> 4;
