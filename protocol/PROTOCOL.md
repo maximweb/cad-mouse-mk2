@@ -35,6 +35,7 @@ verified with `IDENTIFY`.
 | `GET_SENSOR_DATA`                                   | Latest complete sensor sample, last read status, ages, and current state                                                         |
 | `GET_HID_DATA`                                      | Latest filtered axes and last queued HID axes, their ages, and current state                                                     |
 | `RESET_RUNTIME_DEFAULTS`                            | Resets and synchronously saves runtime defaults without changing calibration                                                     |
+| `CLEAR_CALIBRATION CONFIRM`                         | Clears the stored calibration without changing runtime settings                                                                  |
 | `FORMAT_KEEP_SETTINGS CONFIRM`                      | Formats LittleFS, clears calibration, and restores the runtime snapshot                                                          |
 | `FACTORY_RESET CONFIRM`                             | Formats LittleFS and synchronously saves runtime defaults and calibration defaults                                               |
 | `GET_CAPTURE_STATUS`                                | `OK mode=NORMAL` or `OK mode=CAPTURE`                                                                                            |
@@ -137,6 +138,9 @@ Both responses include the current `state`. Snapshots are updated during normal 
 may be stale during calibration, sleep, or sensor errors; use their ages and state accordingly.
 If the requested sample has never been recorded, the command returns `ERR NO_DATA state=...`;
 for sensor data, a recorded failed read also includes `sensor_status` and `read_age_ms`.
+
+A sleeping device wakes before `START_CALIBRATION`, `CLEAR_CALIBRATION`, `FORMAT_KEEP_SETTINGS`
+and `FACTORY_RESET` are carried out.
 
 Destructive calibration/filesystem commands require the exact `CONFIRM` argument. Maintenance
 commands are rejected with `BUSY` outside the running states. Format/reset errors include the

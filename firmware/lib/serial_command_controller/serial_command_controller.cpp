@@ -97,12 +97,21 @@ namespace {
 }
 
 SerialCommandController::SerialCommandController(StateMachine& state_machine, DipoleModel& dipole_model,
-                                                 const DiagnosticSnapshot& diagnostics, const HIDController& hid_controller)
+                                                 const DiagnosticSnapshot& diagnostics, const HIDController& hid_controller,
+                                                 void (*wake_device)())
 : m_state_machine(state_machine)
 , m_dipole_model(dipole_model)
 , m_diagnostics(diagnostics)
 , m_hid_controller(hid_controller)
+, m_wake_device(wake_device)
 {
+}
+
+void SerialCommandController::wakeIfAsleep()
+{
+    if (m_state_machine.get_state() == StateMachine::State::SLEEP) {
+        m_wake_device();
+    }
 }
 
 void SerialCommandController::begin()
@@ -365,6 +374,7 @@ void SerialCommandController::processCommand(char* command)
             sendError("CONFIRMATION_REQUIRED", "example=CLEAR_CALIBRATION CONFIRM");
             return;
         }
+        wakeIfAsleep();
         sendMaintenanceOutcome(command_name, SystemMaintenance::clearCalibration(m_state_machine));
         return;
     }
@@ -383,6 +393,7 @@ void SerialCommandController::processCommand(char* command)
             sendError("CONFIRMATION_REQUIRED", strcmp(command_name, "FORMAT_KEEP_SETTINGS") == 0 ? "example=FORMAT_KEEP_SETTINGS CONFIRM" : "example=FACTORY_RESET CONFIRM");
             return;
         }
+        wakeIfAsleep();
         const SystemMaintenance::Outcome outcome = strcmp(command_name, "FORMAT_KEEP_SETTINGS") == 0 ? SystemMaintenance::formatKeepSettings(m_state_machine) : SystemMaintenance::factoryReset(m_state_machine);
         sendMaintenanceOutcome(command_name, outcome);
         return;
@@ -513,6 +524,7 @@ void SerialCommandController::sendCalibrationStatus()
 
 void SerialCommandController::startCalibration()
 {
+    wakeIfAsleep();
     const StateMachine::State state = m_state_machine.get_state();
     if (state != StateMachine::State::RUNNING && state != StateMachine::State::RUNNING_WITHOUT_CALIBRATION) {
         sendError("REJECTED");

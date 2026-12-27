@@ -75,10 +75,36 @@ ButtonController buttonController = ButtonController(PIN_LEFT_BTN, PIN_RIGHT_BTN
 StateMachine stateMachine = StateMachine(ledController, dipoleModel);
 HIDController hidController = HIDController();
 DiagnosticSnapshot diagnosticSnapshot;
-SerialCommandController serialCommandController = SerialCommandController(stateMachine, dipoleModel, diagnosticSnapshot, hidController);
+void wakeDevice(); // defined below, next to the state it touches
+SerialCommandController serialCommandController =
+    SerialCommandController(stateMachine, dipoleModel, diagnosticSnapshot, hidController, wakeDevice);
 SleepController sleepController = SleepController();
 
 float latest_estimated_state[12] = {0.0f};
+
+// Restarts filtering and the running state once the sleep controller has left low power.
+void resumeRunning()
+{
+    CoreMailbox::setCore1Sleeping(false);
+    for (int i = 0; i < 12; i++) {
+        latest_estimated_state[i] = 0.0;
+    }
+    hidController.sendReport(latest_estimated_state, 0, true);
+
+    if (stateMachine.get_calibration_load_state() != Calibration::LoadState::NO_FILE_USING_DEFAULTS) {
+        stateMachine.enter_RUNNING(); // does nothing if already in RUNNING state
+    }
+    else {
+        stateMachine.enter_RUNNING_WITHOUT_CALIBRATION(); // does nothing if already in RUNNING_WITHOUT_CALIBRATION state
+    }
+}
+
+// For settings commands that only work while running.
+void wakeDevice()
+{
+    sleepController.wake(millis(), hallController);
+    resumeRunning();
+}
 
 #if defined(ENABLE_PERFORMANCE_PROFILING) && (PERFORMANCE_PROFILING_LEVEL == 1)
 namespace {
@@ -382,18 +408,7 @@ void loop()
             }
 
             if (sleep_result == SleepController::Result::WAKE_REQUESTED) {
-                CoreMailbox::setCore1Sleeping(false);
-                for (int i = 0; i < 12; i++) {
-                    latest_estimated_state[i] = 0.0;
-                }
-                hidController.sendReport(latest_estimated_state, 0, true);
-
-                if (stateMachine.get_calibration_load_state() != Calibration::LoadState::NO_FILE_USING_DEFAULTS) {
-                    stateMachine.enter_RUNNING(); // does nothing if already in RUNNING state
-                }
-                else {
-                    stateMachine.enter_RUNNING_WITHOUT_CALIBRATION(); // does nothing if already in RUNNING_WITHOUT_CALIBRATION state
-                }
+                resumeRunning();
             }
             break;
         }

@@ -33,8 +33,13 @@ class SerialCommandController {
 public:
     static constexpr uint8_t PROTOCOL_VERSION = 1;
 
+    /**
+     * @param wake_device Brings a sleeping device back to running before a command that needs that.
+     *                    Called on the core that runs task().
+     */
     SerialCommandController(StateMachine& state_machine, DipoleModel& dipole_model,
-                            const DiagnosticSnapshot& diagnostics, const HIDController& hid_controller);
+                            const DiagnosticSnapshot& diagnostics, const HIDController& hid_controller,
+                            void (*wake_device)());
     void begin();
     void task();
 
@@ -46,6 +51,7 @@ private:
     DipoleModel& m_dipole_model;
     const DiagnosticSnapshot& m_diagnostics;
     const HIDController& m_hid_controller;
+    void (*m_wake_device)();
     char m_command_buffer[COMMAND_BUFFER_SIZE]{};
     size_t m_command_length{0};
     bool m_command_overflow{false};
@@ -54,6 +60,7 @@ private:
     void sendError(const char* code, const char* details = nullptr);
     void sendSettings();
     void sendParameter(RuntimeSettingsParameter::Key key);
+    void wakeIfAsleep();
     void startCalibration();
     void sendCalibrationStatus();
     void sendCalibrationData();

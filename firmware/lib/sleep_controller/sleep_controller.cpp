@@ -60,11 +60,16 @@ SleepController::Result SleepController::update(uint32_t now_ms, bool host_activ
         return Result::WAITING;
     }
 
+    wake(now_ms, hall_controller);
+    return Result::WAKE_REQUESTED;
+}
+
+void SleepController::wake(uint32_t now_ms, HallSensorController& hall_controller)
+{
     PowerManager::exitSleep();
     hall_controller.enterFastMode();
     m_last_wake_time_ms = now_ms;
     resetSession();
-    return Result::WAKE_REQUESTED;
 }
 
 bool SleepController::wakeGraceActive(uint32_t now_ms) const

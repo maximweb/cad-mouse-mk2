@@ -15,6 +15,8 @@ public:
 
     Result update(uint32_t now_ms, bool host_activity_recent, HallSensorController& hall_controller, LEDController& led_controller);
     bool wakeGraceActive(uint32_t now_ms) const;
+    /** Leave low power and start the wake grace period; also used by update() when it sees activity. */
+    void wake(uint32_t now_ms, HallSensorController& hall_controller);
 
 private:
     bool m_session_initialized{false};
