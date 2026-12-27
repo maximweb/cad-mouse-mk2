@@ -150,11 +150,11 @@ def test_capture_record_writes_frames_and_prints_the_summary(monkeypatch, capsys
         return {"frames": 1, "end": "duration", "device": {"settings": {"LED_BRIGHTNESS": 40}}}
 
     monkeypatch.setattr(cli, "record", fake_record)
-    target = tmp_path / "run.csv"
+    target = tmp_path / "missing" / "nested" / "run.csv"
 
     assert cli.main(["capture", "record", "--seconds", "1", "--out", str(target), "--json"]) == 0
 
-    manifest_path = tmp_path / "run.json"
+    manifest_path = target.with_name("run.json")
     assert json.loads(capsys.readouterr().out) == {
         "ok": True,
         "data": {"frames": 1, "end": "duration", "manifest": str(manifest_path)},

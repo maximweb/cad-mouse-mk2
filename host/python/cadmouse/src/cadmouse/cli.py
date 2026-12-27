@@ -173,6 +173,9 @@ def record_csv(args):
     if manifest_path == args.out:
         raise UsageError("--out must not end in .json, which is used for the recording's description")
     columns = ("counter", "seq", "timestamp_us", "flags", *RAW_NAMES, *POSE_NAMES, *OUTPUT_NAMES)
+    if not args.out.parent.is_dir():
+        sys.stderr.write(f"Creating folder {args.out.parent}\n")
+        args.out.parent.mkdir(parents=True, exist_ok=True)
     with open(args.out, "w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
         writer.writerow(columns)
