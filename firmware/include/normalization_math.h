@@ -32,17 +32,14 @@ namespace NormalizationMath {
         if (value <= 1e-8f) {
             return 0.0f;
         }
-        if (power == 1.0f) {
-            return value;
-        }
-        if (power == 2.0f) {
-            return value * value;
-        }
-        if (power == 3.0f) {
-            return value * value * value;
-        }
-        if (power == 0.5f) {
-            return sqrtf(value);
+        // Steps of 0.5 up to 5 (all that settings accept) stay on the FPU where there is one; powf does not.
+        const int halves = static_cast<int>(power * 2.0f);
+        if (halves >= 1 && halves <= 10 && power * 2.0f == static_cast<float>(halves)) {
+            float result = (halves % 2) != 0 ? sqrtf(value) : 1.0f;
+            for (int i = 0; i < halves / 2; ++i) {
+                result *= value;
+            }
+            return result;
         }
         return powf(value, power);
     }

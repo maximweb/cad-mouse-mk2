@@ -8,9 +8,9 @@
 
 namespace RuntimeSettingsRecord {
     constexpr uint8_t MAGIC[3] = {'C', 'M', 'S'};
-    constexpr uint8_t VERSION = 1;
-    constexpr uint8_t PAYLOAD_SIZE = 126;
-    constexpr size_t FILE_SIZE = 132;
+    constexpr uint8_t VERSION = 2;
+    constexpr uint8_t PAYLOAD_SIZE = 130;
+    constexpr size_t FILE_SIZE = 136;
 
     static_assert(sizeof(float) == sizeof(uint32_t), "Runtime settings require 32-bit floats");
 
@@ -49,6 +49,7 @@ namespace RuntimeSettingsRecord {
         float deadzone_translation_threshold;
         float deadzone_rotation_threshold;
         float isolation_power;
+        float response_curve_power;
         float ekf_process_noise_std;
         float ekf_sensor_noise_std;
         uint32_t inactivity_timeout_ms;
@@ -61,7 +62,7 @@ namespace RuntimeSettingsRecord {
     {
         return RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::TRANSLATION_X_MAX, values.normalization_x_max) && RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::TRANSLATION_X_MIN, values.normalization_x_min) && RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::TRANSLATION_Y_MAX, values.normalization_y_max) && RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::TRANSLATION_Y_MIN, values.normalization_y_min) && RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::TRANSLATION_Z_MAX, values.normalization_z_max) && RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::TRANSLATION_Z_MIN, values.normalization_z_min) && RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::ROTATION_X_MAX, values.normalization_rx_max) &&
                RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::ROTATION_X_MIN, values.normalization_rx_min) && RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::ROTATION_Y_MAX, values.normalization_ry_max) && RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::ROTATION_Y_MIN, values.normalization_ry_min) && RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::ROTATION_Z_MAX, values.normalization_rz_max) && RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::ROTATION_Z_MIN, values.normalization_rz_min) && RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::TRANSLATION_DEADZONE, values.deadzone_translation_threshold) && RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::ROTATION_DEADZONE, values.deadzone_rotation_threshold) &&
-               RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::ISOLATION_CURVE_POWER, values.isolation_power) && RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::EKF_PROCESS_NOISE, values.ekf_process_noise_std) && RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::EKF_SENSOR_NOISE, values.ekf_sensor_noise_std);
+               RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::ISOLATION_CURVE_POWER, values.isolation_power) && RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::RESPONSE_CURVE, values.response_curve_power) && RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::EKF_PROCESS_NOISE, values.ekf_process_noise_std) && RuntimeSettingsParameter::isValidFloatParameter(RuntimeSettingsParameter::Key::EKF_SENSOR_NOISE, values.ekf_sensor_noise_std);
     }
 
     inline float decodeFloat32(const uint8_t* data)
@@ -140,7 +141,7 @@ namespace RuntimeSettingsRecord {
         }
 
         const Values decoded{
-          data[5], data[6] != 0, data[7] != 0, data[8], static_cast<uint32_t>(data[9] << 16 | data[10] << 8 | data[11]), static_cast<uint32_t>(data[12] << 16 | data[13] << 8 | data[14]), static_cast<uint32_t>(data[15] << 16 | data[16] << 8 | data[17]), data[18], data[19], decodeFloat32(&data[20]), decodeFloat32(&data[24]), decodeFloat32(&data[28]), decodeFloat32(&data[32]), decodeFloat32(&data[36]), decodeFloat32(&data[40]), decodeFloat32(&data[44]), decodeFloat32(&data[48]), decodeFloat32(&data[52]), decodeFloat32(&data[56]), decodeFloat32(&data[60]), decodeFloat32(&data[64]), decodeFloat32(&data[68]), decodeFloat32(&data[72]), decodeFloat32(&data[76]), decodeFloat32(&data[80]), decodeFloat32(&data[84]), decodeUint32(&data[88]), decodeUint16(&data[92]), data[94] != 0,
+          data[5], data[6] != 0, data[7] != 0, data[8], static_cast<uint32_t>(data[9] << 16 | data[10] << 8 | data[11]), static_cast<uint32_t>(data[12] << 16 | data[13] << 8 | data[14]), static_cast<uint32_t>(data[15] << 16 | data[16] << 8 | data[17]), data[18], data[19], decodeFloat32(&data[20]), decodeFloat32(&data[24]), decodeFloat32(&data[28]), decodeFloat32(&data[32]), decodeFloat32(&data[36]), decodeFloat32(&data[40]), decodeFloat32(&data[44]), decodeFloat32(&data[48]), decodeFloat32(&data[52]), decodeFloat32(&data[56]), decodeFloat32(&data[60]), decodeFloat32(&data[64]), decodeFloat32(&data[68]), decodeFloat32(&data[72]), decodeFloat32(&data[76]), decodeFloat32(&data[131]), decodeFloat32(&data[80]), decodeFloat32(&data[84]), decodeUint32(&data[88]), decodeUint16(&data[92]), data[94] != 0,
           {
             static_cast<uint32_t>(data[95] << 16 | data[96] << 8 | data[97]),
             static_cast<uint32_t>(data[98] << 16 | data[99] << 8 | data[100]),
@@ -221,6 +222,7 @@ namespace RuntimeSettingsRecord {
             data[offset + 1] = static_cast<uint8_t>(color >> 8);
             data[offset + 2] = static_cast<uint8_t>(color);
         }
+        encodeFloat32(values.response_curve_power, &data[131]);
         data[FILE_SIZE - 1] = checksum(data, FILE_SIZE - 1);
         return true;
     }

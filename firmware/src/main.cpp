@@ -336,6 +336,7 @@ void loop()
                 filter_config.translation_deadzone_threshold = settings.deadzone_translation_threshold;
                 filter_config.rotation_deadzone_threshold = settings.deadzone_rotation_threshold;
                 filter_config.isolation_power = settings.isolation_power;
+                filter_config.response_curve_power = settings.response_curve_power;
                 filter_config.ekf_process_noise_std = settings.ekf_process_noise_std;
                 filter_config.ekf_sensor_noise_std = settings.ekf_sensor_noise_std;
                 CoreMailbox::publishRaw(rawSensorData, micros(), filter_config);

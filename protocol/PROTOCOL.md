@@ -69,9 +69,9 @@ the muted palette defined in [config.h](../firmware/include/config.h).
 - RY: `LED_INPUT_GLOW_RY_POS_COLOR`, `LED_INPUT_GLOW_RY_NEG_COLOR`
 - RZ: `LED_INPUT_GLOW_RZ_POS_COLOR`, `LED_INPUT_GLOW_RZ_NEG_COLOR`
 Translation limits accept `0.1..100.0` mm; rotation limits accept `0.1..180.0` degrees. Deadzone
-thresholds accept `0..0.95`, isolation power accepts `0.5`, `1`, `2`, or `3`, and both EKF noise
-standard deviations accept values in `(0, 100]`. The current LittleFS settings record is version 1
-and stores 126 payload bytes in a 132-byte file. Incompatible records are not automatically
+thresholds accept `0..0.95`, `ISOLATION_POWER` and `RESPONSE_CURVE_POWER` accept `0.5..5` in steps of `0.5`, and both EKF noise
+standard deviations accept values in `(0, 100]`. The current LittleFS settings record is version 2
+and stores 130 payload bytes in a 136-byte file. Incompatible records are not automatically
 migrated; see the [Python CLI README](../host/python/cadmouse/README.md) for the manual update
 procedure. `RUNNING_STATE_INACTIVITY_TIMEOUT_MS` accepts
 `0..3600000` ms, where zero disables inactivity sleep. `AXIS_LIMIT` accepts `1..350` and clamps

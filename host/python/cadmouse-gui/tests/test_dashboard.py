@@ -10,7 +10,7 @@ from werkzeug.serving import WSGIRequestHandler
 from cadmouse.transport import ProtocolError
 from cadmouse_gui.app import (
     DashboardRequestHandler, SETTING_METADATA, create_app, graph, live_values, setting_control,
-    setting_field, setting_tooltip, setting_value_from_control, setting_value_to_control,
+    setting_field, setting_group, setting_tooltip, setting_value_from_control, setting_value_to_control,
 )
 from cadmouse_gui.controller import DeviceController
 from cadmouse.settings import PARAMETER_TYPES
@@ -689,3 +689,8 @@ def test_discovery_identifies_the_port_or_explains_why_not(controller, monkeypat
 
     assert controller.call("discover") == expected
     probe.assert_not_called()
+
+
+def test_response_curve_is_listed_right_after_isolation_in_motion_settings():
+    motion = [name for name in PARAMETER_TYPES if setting_group(name) == "Motion and filtering"]
+    assert motion[motion.index("ISOLATION_POWER") + 1] == "RESPONSE_CURVE_POWER"

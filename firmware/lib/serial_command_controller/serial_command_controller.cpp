@@ -429,6 +429,7 @@ void SerialCommandController::sendSettings()
       RuntimeSettingsParameter::Key::TRANSLATION_DEADZONE,
       RuntimeSettingsParameter::Key::ROTATION_DEADZONE,
       RuntimeSettingsParameter::Key::ISOLATION_CURVE_POWER,
+      RuntimeSettingsParameter::Key::RESPONSE_CURVE,
       RuntimeSettingsParameter::Key::EKF_PROCESS_NOISE,
       RuntimeSettingsParameter::Key::EKF_SENSOR_NOISE,
       RuntimeSettingsParameter::Key::INACTIVITY_TIMEOUT_MS,

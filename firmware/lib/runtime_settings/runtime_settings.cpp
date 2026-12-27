@@ -264,6 +264,9 @@ bool RuntimeSettings::getParameter(RuntimeSettingsParameter::Key key, uint32_t& 
         case RuntimeSettingsParameter::Key::ISOLATION_CURVE_POWER:
             value = floatToBits(m_config.isolation_power);
             return true;
+        case RuntimeSettingsParameter::Key::RESPONSE_CURVE:
+            value = floatToBits(m_config.response_curve_power);
+            return true;
         case RuntimeSettingsParameter::Key::EKF_PROCESS_NOISE:
             value = floatToBits(m_config.ekf_process_noise_std);
             return true;
@@ -373,6 +376,9 @@ RuntimeSettings::SetResult RuntimeSettings::setParameter(RuntimeSettingsParamete
         case RuntimeSettingsParameter::Key::ISOLATION_CURVE_POWER:
             candidate.isolation_power = floatFromBits(value);
             break;
+        case RuntimeSettingsParameter::Key::RESPONSE_CURVE:
+            candidate.response_curve_power = floatFromBits(value);
+            break;
         case RuntimeSettingsParameter::Key::EKF_PROCESS_NOISE:
             candidate.ekf_process_noise_std = floatFromBits(value);
             break;
@@ -463,6 +469,7 @@ bool RuntimeSettings::load()
     m_config.deadzone_translation_threshold = values.deadzone_translation_threshold;
     m_config.deadzone_rotation_threshold = values.deadzone_rotation_threshold;
     m_config.isolation_power = values.isolation_power;
+    m_config.response_curve_power = values.response_curve_power;
     m_config.ekf_process_noise_std = values.ekf_process_noise_std;
     m_config.ekf_sensor_noise_std = values.ekf_sensor_noise_std;
     m_config.running_state_inactivity_timeout_ms = values.inactivity_timeout_ms;
@@ -478,7 +485,7 @@ bool RuntimeSettings::save()
 
     uint8_t data[SETTINGS_FILE_SIZE]{};
     const RuntimeSettingsRecord::Values values{
-      m_config.led_brightness, m_config.input_glow_enabled, m_config.led_master_enabled, m_config.led_status_dim_brightness, m_config.led_running_color, m_config.led_running_without_calibration_color, m_config.led_input_glow_color, m_config.led_input_glow_min_brightness, m_config.led_input_glow_max_brightness, m_config.normalization_x_max, m_config.normalization_x_min, m_config.normalization_y_max, m_config.normalization_y_min, m_config.normalization_z_max, m_config.normalization_z_min, m_config.normalization_rx_max, m_config.normalization_rx_min, m_config.normalization_ry_max, m_config.normalization_ry_min, m_config.normalization_rz_max, m_config.normalization_rz_min, m_config.deadzone_translation_threshold, m_config.deadzone_rotation_threshold, m_config.isolation_power, m_config.ekf_process_noise_std, m_config.ekf_sensor_noise_std, m_config.running_state_inactivity_timeout_ms, m_config.axis_limit,
+      m_config.led_brightness, m_config.input_glow_enabled, m_config.led_master_enabled, m_config.led_status_dim_brightness, m_config.led_running_color, m_config.led_running_without_calibration_color, m_config.led_input_glow_color, m_config.led_input_glow_min_brightness, m_config.led_input_glow_max_brightness, m_config.normalization_x_max, m_config.normalization_x_min, m_config.normalization_y_max, m_config.normalization_y_min, m_config.normalization_z_max, m_config.normalization_z_min, m_config.normalization_rx_max, m_config.normalization_rx_min, m_config.normalization_ry_max, m_config.normalization_ry_min, m_config.normalization_rz_max, m_config.normalization_rz_min, m_config.deadzone_translation_threshold, m_config.deadzone_rotation_threshold, m_config.isolation_power, m_config.response_curve_power, m_config.ekf_process_noise_std, m_config.ekf_sensor_noise_std, m_config.running_state_inactivity_timeout_ms, m_config.axis_limit,
       m_config.input_glow_use_axis_colors,
       {
         m_config.led_input_glow_axis_colors[0], m_config.led_input_glow_axis_colors[1],

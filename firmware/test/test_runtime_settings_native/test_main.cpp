@@ -15,7 +15,7 @@ namespace {
     constexpr Values TEST_VALUES{
       37, false, true, 8, 0xFFFFFF, 0xFF6600, 0x00FFFF, 10, 255,
       2.1f, 2.2f, 3.1f, 3.2f, 1.1f, 1.2f, 6.5f, 6.4f, 6.3f, 6.2f, 5.5f, 5.4f,
-      0.05f, 0.04f, 3.0f, 1.0f, 5.0f, 60000, 350, true,
+      0.05f, 0.04f, 3.0f, 2.5f, 1.0f, 5.0f, 60000, 350, true,
       {0x100001, 0x100002, 0x200001, 0x200002, 0x300001, 0x300002,
        0x400001, 0x400002, 0x500001, 0x500002, 0x600001, 0x600002},
     };
@@ -60,6 +60,7 @@ namespace {
         TEST_ASSERT_FLOAT_WITHIN(0.0001f, TEST_VALUES.deadzone_translation_threshold, actual.deadzone_translation_threshold);
         TEST_ASSERT_FLOAT_WITHIN(0.0001f, TEST_VALUES.deadzone_rotation_threshold, actual.deadzone_rotation_threshold);
         TEST_ASSERT_FLOAT_WITHIN(0.0001f, TEST_VALUES.isolation_power, actual.isolation_power);
+        TEST_ASSERT_FLOAT_WITHIN(0.0001f, TEST_VALUES.response_curve_power, actual.response_curve_power);
         TEST_ASSERT_FLOAT_WITHIN(0.0001f, TEST_VALUES.ekf_process_noise_std, actual.ekf_process_noise_std);
         TEST_ASSERT_FLOAT_WITHIN(0.0001f, TEST_VALUES.ekf_sensor_noise_std, actual.ekf_sensor_noise_std);
         TEST_ASSERT_EQUAL_UINT32(TEST_VALUES.inactivity_timeout_ms, actual.inactivity_timeout_ms);
@@ -272,12 +273,15 @@ namespace {
         TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::VALID), static_cast<int>(RuntimeSettingsParameter::parseAssignment("DEADZONE_TRANSLATION_THRESHOLD=0", parsed)));
         TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::VALID), static_cast<int>(RuntimeSettingsParameter::parseAssignment("DEADZONE_ROTATION_THRESHOLD=0.95", parsed)));
         TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::VALID), static_cast<int>(RuntimeSettingsParameter::parseAssignment("ISOLATION_POWER=0.5", parsed)));
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::VALID), static_cast<int>(RuntimeSettingsParameter::parseAssignment("ISOLATION_POWER=3.5", parsed)));
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::VALID), static_cast<int>(RuntimeSettingsParameter::parseAssignment("RESPONSE_CURVE_POWER=5", parsed)));
         TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::VALID), static_cast<int>(RuntimeSettingsParameter::parseAssignment("EKF_PROCESS_NOISE_STD=0.0001", parsed)));
         TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::VALID), static_cast<int>(RuntimeSettingsParameter::parseAssignment("EKF_SENSOR_NOISE_STD=100", parsed)));
 
         TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::INVALID_VALUE), static_cast<int>(RuntimeSettingsParameter::parseAssignment("NORMALIZATION_RZ_MIN=0", parsed)));
         TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::INVALID_VALUE), static_cast<int>(RuntimeSettingsParameter::parseAssignment("DEADZONE_TRANSLATION_THRESHOLD=1", parsed)));
-        TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::INVALID_VALUE), static_cast<int>(RuntimeSettingsParameter::parseAssignment("ISOLATION_POWER=1.5", parsed)));
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::INVALID_VALUE), static_cast<int>(RuntimeSettingsParameter::parseAssignment("ISOLATION_POWER=1.75", parsed)));
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::INVALID_VALUE), static_cast<int>(RuntimeSettingsParameter::parseAssignment("RESPONSE_CURVE_POWER=5.5", parsed)));
         TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::INVALID_VALUE), static_cast<int>(RuntimeSettingsParameter::parseAssignment("EKF_PROCESS_NOISE_STD=0", parsed)));
         TEST_ASSERT_EQUAL_INT(static_cast<int>(ParseResult::INVALID_VALUE), static_cast<int>(RuntimeSettingsParameter::parseAssignment("EKF_SENSOR_NOISE_STD=100.1", parsed)));
     }

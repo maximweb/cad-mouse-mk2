@@ -169,7 +169,8 @@
 
 #define DEADZONE_TRANSLATION_THRESHOLD 0.05f // Normalized x/y/z magnitude; 0.05 = 5% deadzone
 #define DEADZONE_ROTATION_THRESHOLD 0.05f    // Normalized rx/ry/rz magnitude; 0.05 = 5% deadzone
-#define ISOLATION_POWER 3.0f                 // > 0; 1=no curve, 3=cubic; 1, 2, 3, 0.5 optimized
+#define ISOLATION_POWER 3.0f      // 0.5..5 in steps of 0.5; higher suppresses weaker axes more; 1=off
+#define RESPONSE_CURVE_POWER 3.0f // 0.5..5 in steps of 0.5; higher is flatter near the center; 1=linear
 
 // =============================================================================
 // HID OUTPUT

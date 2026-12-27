@@ -107,6 +107,7 @@ namespace {
         TEST_ASSERT_FLOAT_WITHIN(0.0001f, DEADZONE_TRANSLATION_THRESHOLD, settings.snapshot().deadzone_translation_threshold);
         TEST_ASSERT_FLOAT_WITHIN(0.0001f, DEADZONE_ROTATION_THRESHOLD, settings.snapshot().deadzone_rotation_threshold);
         TEST_ASSERT_FLOAT_WITHIN(0.0001f, ISOLATION_POWER, settings.snapshot().isolation_power);
+        TEST_ASSERT_FLOAT_WITHIN(0.0001f, RESPONSE_CURVE_POWER, settings.snapshot().response_curve_power);
         TEST_ASSERT_FLOAT_WITHIN(0.0001f, EKF_PROCESS_NOISE_STD, settings.snapshot().ekf_process_noise_std);
         TEST_ASSERT_FLOAT_WITHIN(0.0001f, EKF_SENSOR_NOISE_STD, settings.snapshot().ekf_sensor_noise_std);
         TEST_ASSERT_EQUAL_UINT32(RUNNING_STATE_INACTIVITY_TIMEOUT_MS, settings.snapshot().running_state_inactivity_timeout_ms);

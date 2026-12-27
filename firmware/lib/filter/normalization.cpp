@@ -62,12 +62,11 @@ void Normalization::apply_normalization_deadzone_isolation(float state[12], floa
         return;
     }
 
-    // Handle power curve for isolation.
-    // WARNING: Only values of 1, 2, 3, and 0.5 are optimized for RP2350 hardware. Other values will be slow.
+    // Isolation shapes the direction, the response curve the size, so each can be tuned alone.
     const float power = config.isolation_power;
 
     float clamped_mag_6dof = (mag_6dof > 1.0f) ? 1.0f : mag_6dof; // Clamp to [0, 1] range
-    float curved_mag_6dof = NormalizationMath::applyPower(clamped_mag_6dof, power);
+    float curved_mag_6dof = NormalizationMath::applyPower(clamped_mag_6dof, config.response_curve_power);
 
     float snapped_mag = 0.0f;
     float snapped_effort[6] = {0.0f};

@@ -43,6 +43,7 @@ PARAMETER_TYPES = {
     "DEADZONE_TRANSLATION_THRESHOLD": "float",
     "DEADZONE_ROTATION_THRESHOLD": "float",
     "ISOLATION_POWER": "float",
+    "RESPONSE_CURVE_POWER": "float",
     "EKF_PROCESS_NOISE_STD": "float",
     "EKF_SENSOR_NOISE_STD": "float",
     "RUNNING_STATE_INACTIVITY_TIMEOUT_MS": "u32",
@@ -143,9 +144,9 @@ def normalize_config_value(name, value):
         normalized = struct.unpack("!f", struct.pack("!f", source_value))[0]
     except (OverflowError, struct.error) as error:
         raise ValueError(f"{name} is outside the FLOAT32 range") from error
-    if name == "ISOLATION_POWER":
-        if normalized not in (0.5, 1.0, 2.0, 3.0):
-            raise ValueError(f"{name} must be one of 0.5, 1, 2, or 3")
+    if name in ("ISOLATION_POWER", "RESPONSE_CURVE_POWER"):
+        if not (0.5 <= normalized <= 5.0 and (normalized * 2).is_integer()):
+            raise ValueError(f"{name} must be 0.5..5 in steps of 0.5")
     else:
         minimum, maximum = FLOAT_BOUNDS[name]
         if name in ("EKF_PROCESS_NOISE_STD", "EKF_SENSOR_NOISE_STD"):

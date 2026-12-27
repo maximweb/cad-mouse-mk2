@@ -52,6 +52,7 @@ namespace CoreMailbox {
         g_raw_data.filter_config.translation_deadzone_threshold = filter_config.translation_deadzone_threshold;
         g_raw_data.filter_config.rotation_deadzone_threshold = filter_config.rotation_deadzone_threshold;
         g_raw_data.filter_config.isolation_power = filter_config.isolation_power;
+        g_raw_data.filter_config.response_curve_power = filter_config.response_curve_power;
         g_raw_data.filter_config.ekf_process_noise_std = filter_config.ekf_process_noise_std;
         g_raw_data.filter_config.ekf_sensor_noise_std = filter_config.ekf_sensor_noise_std;
         g_raw_data.timestamp_us = timestamp_us;
@@ -80,6 +81,7 @@ namespace CoreMailbox {
             data.filter_config.translation_deadzone_threshold = g_raw_data.filter_config.translation_deadzone_threshold;
             data.filter_config.rotation_deadzone_threshold = g_raw_data.filter_config.rotation_deadzone_threshold;
             data.filter_config.isolation_power = g_raw_data.filter_config.isolation_power;
+            data.filter_config.response_curve_power = g_raw_data.filter_config.response_curve_power;
             data.filter_config.ekf_process_noise_std = g_raw_data.filter_config.ekf_process_noise_std;
             data.filter_config.ekf_sensor_noise_std = g_raw_data.filter_config.ekf_sensor_noise_std;
             data.timestamp_us = g_raw_data.timestamp_us;

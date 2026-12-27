@@ -43,6 +43,7 @@ namespace RuntimeSettingsParameter {
         TRANSLATION_DEADZONE,
         ROTATION_DEADZONE,
         ISOLATION_CURVE_POWER,
+        RESPONSE_CURVE,
         EKF_PROCESS_NOISE,
         EKF_SENSOR_NOISE,
         INACTIVITY_TIMEOUT_MS,
@@ -148,6 +149,8 @@ namespace RuntimeSettingsParameter {
                 return "DEADZONE_ROTATION_THRESHOLD";
             case Key::ISOLATION_CURVE_POWER:
                 return "ISOLATION_POWER";
+            case Key::RESPONSE_CURVE:
+                return "RESPONSE_CURVE_POWER";
             case Key::EKF_PROCESS_NOISE:
                 return "EKF_PROCESS_NOISE_STD";
             case Key::EKF_SENSOR_NOISE:
@@ -203,6 +206,7 @@ namespace RuntimeSettingsParameter {
             case Key::TRANSLATION_DEADZONE:
             case Key::ROTATION_DEADZONE:
             case Key::ISOLATION_CURVE_POWER:
+            case Key::RESPONSE_CURVE:
             case Key::EKF_PROCESS_NOISE:
             case Key::EKF_SENSOR_NOISE:
                 return Type::FLOAT32;
@@ -289,7 +293,9 @@ namespace RuntimeSettingsParameter {
             case Key::ROTATION_DEADZONE:
                 return value >= 0.0f && value <= 0.95f;
             case Key::ISOLATION_CURVE_POWER:
-                return value == 0.5f || value == 1.0f || value == 2.0f || value == 3.0f;
+            case Key::RESPONSE_CURVE:
+                // 0.5 to 5 in steps of 0.5: these need only multiplications and one square root.
+                return value >= 0.5f && value <= 5.0f && value * 2.0f == static_cast<float>(static_cast<int>(value * 2.0f));
             case Key::EKF_PROCESS_NOISE:
             case Key::EKF_SENSOR_NOISE:
                 return value > 0.0f && value <= 100.0f;

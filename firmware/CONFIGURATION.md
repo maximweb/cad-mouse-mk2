@@ -81,9 +81,13 @@ The filtering pipeline is applied in this order:
      usable range.
 4. 6DoF isolation emphasizes the dominant movement and suppresses unintended
    secondary axes.
-   - `ISOLATION_POWER` controls this effect across all six degrees of freedom.
-     Higher values suppress smaller components more strongly; lower values
-     preserve more blended movement.
+   - `ISOLATION_POWER` sets how strongly smaller components are suppressed
+     relative to the largest. Lower values preserve more blended movement; `1`
+     turns isolation off.
+   - `RESPONSE_CURVE_POWER` sets how the output rises with deflection, without
+     changing the ratio between axes. `1` is linear; higher values give finer
+     control near the center and less output there.
+   - Both accept `0.5..5` in steps of `0.5` and default to `3`.
 5. The normalized values are converted into HID reports.
    - `AXIS_LIMIT` sets the maximum HID output value. Higher values produce
      faster maximum on-screen motion; lower values reduce maximum speed without

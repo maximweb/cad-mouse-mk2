@@ -32,6 +32,10 @@ namespace {
         TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.444444f, position[0]);
         TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.444444f, velocity[0]);
         TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.25f, NormalizationMath::applyPower(0.5f, 2.0f));
+        for (int halves = 1; halves <= 10; ++halves) {
+            const float power = 0.5f * static_cast<float>(halves);
+            TEST_ASSERT_FLOAT_WITHIN(0.0001f, powf(0.7f, power), NormalizationMath::applyPower(0.7f, power));
+        }
     }
 }
 

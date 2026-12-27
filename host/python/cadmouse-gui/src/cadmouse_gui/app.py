@@ -75,8 +75,12 @@ SETTING_METADATA = {
         "Ignore small normalized Rx/Ry/Rz movement below this magnitude (0–0.95).",
     ),
     "ISOLATION_POWER": (
-        "Motion isolation curve",
-        "Emphasize dominant motion and suppress smaller secondary axes; higher values increase isolation.",
+        "Motion isolation",
+        "Emphasize dominant motion and suppress smaller secondary axes (0.5–5 in steps of 0.5; 1 is off).",
+    ),
+    "RESPONSE_CURVE_POWER": (
+        "Response curve",
+        "How output rises with deflection (0.5–5 in steps of 0.5; 1 is linear, higher is flatter near the center).",
     ),
     "EKF_PROCESS_NOISE_STD": (
         "EKF process noise",
@@ -124,7 +128,7 @@ def setting_group(name):
     """Return a display group for a runtime setting."""
     if name.startswith("LED_"):
         return "LED"
-    if name.startswith(("NORMALIZATION_", "DEADZONE_", "ISOLATION_", "EKF_", "AXIS_")):
+    if name.startswith(("NORMALIZATION_", "DEADZONE_", "ISOLATION_", "RESPONSE_", "EKF_", "AXIS_")):
         return "Motion and filtering"
     return "Power"
 

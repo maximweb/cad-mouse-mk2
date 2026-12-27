@@ -41,6 +41,7 @@ public:
         float deadzone_translation_threshold{DEADZONE_TRANSLATION_THRESHOLD};
         float deadzone_rotation_threshold{DEADZONE_ROTATION_THRESHOLD};
         float isolation_power{ISOLATION_POWER};
+        float response_curve_power{RESPONSE_CURVE_POWER};
         float ekf_process_noise_std{EKF_PROCESS_NOISE_STD};
         float ekf_sensor_noise_std{EKF_SENSOR_NOISE_STD};
         uint32_t running_state_inactivity_timeout_ms{RUNNING_STATE_INACTIVITY_TIMEOUT_MS};
