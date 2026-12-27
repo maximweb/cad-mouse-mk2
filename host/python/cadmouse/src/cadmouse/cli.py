@@ -72,6 +72,10 @@ def main(argv=None):
     maintenance.add_argument(
         "--confirm", action="store_true", help="Confirm a destructive calibration/filesystem action"
     )
+    capture_command = commands.add_parser(
+        "capture", parents=[json_option], help="Switch to or from the one-shot HID capture mode, or show its status"
+    )
+    capture_command.add_argument("action", choices=("status", "enter", "exit"))
     args = parser.parse_args(argv)
 
     # The stream lets colorlog drop colors for redirected output and honor NO_COLOR.
@@ -207,6 +211,8 @@ def run_command(args):
             command = "GET_SENSOR_DATA" if args.source == "sensor" else "GET_HID_DATA"
         elif args.command == "maintenance":
             command = maintenance_request(args.action, args.confirm)
+        elif args.command == "capture":
+            command = {"status": "GET_CAPTURE_STATUS", "enter": "ENTER_CAPTURE_MODE", "exit": "EXIT_CAPTURE_MODE"}[args.action]
         elif args.action == "start":
             command = "START_CALIBRATION"
         else:

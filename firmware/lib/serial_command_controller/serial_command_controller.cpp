@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "calibration.h"
+#include "capture_mode.h"
 #include "diagnostic_snapshot.h"
 #include "dipole_model.h"
 #include "hid_controller.h"
@@ -60,6 +61,16 @@ namespace {
                 return "CALIBRATION_SUCCESSFUL_SAVED_FAILED";
         }
         return "UNKNOWN_LOAD_STATE";
+    }
+}
+
+namespace {
+    // Replies are queued on the CDC endpoint; allow USB time to transmit them before the chip resets.
+    void rebootAfterReply(Adafruit_USBD_CDC& serial)
+    {
+        serial.flush();
+        delay(100);
+        rp2040.reboot();
     }
 }
 
@@ -247,6 +258,49 @@ void SerialCommandController::processCommand(char* command)
             return;
         }
         sendCalibrationData();
+        return;
+    }
+
+    if (strcmp(command_name, "GET_CAPTURE_STATUS") == 0) {
+        if (argument != nullptr || extra_argument != nullptr) {
+            sendError("INVALID_ARGUMENT");
+            return;
+        }
+        m_serial.print("OK mode=");
+        m_serial.println(CaptureMode::active() ? "CAPTURE" : "NORMAL");
+        return;
+    }
+
+    if (strcmp(command_name, "ENTER_CAPTURE_MODE") == 0) {
+        if (argument != nullptr || extra_argument != nullptr) {
+            sendError("INVALID_ARGUMENT");
+            return;
+        }
+        // Only from running states: the capture stream is produced by the running filter pipeline.
+        const StateMachine::State state = m_state_machine.get_state();
+        if (state != StateMachine::State::RUNNING && state != StateMachine::State::RUNNING_WITHOUT_CALIBRATION) {
+            sendError("REJECTED");
+            return;
+        }
+        // The request is consumed by the next boot, so a later reset returns to normal mode.
+        CaptureMode::requestRebootIntoCapture();
+        m_serial.println("OK mode=CAPTURE rebooting");
+        rebootAfterReply(m_serial);
+        return;
+    }
+
+    if (strcmp(command_name, "EXIT_CAPTURE_MODE") == 0) {
+        if (argument != nullptr || extra_argument != nullptr) {
+            sendError("INVALID_ARGUMENT");
+            return;
+        }
+        if (!CaptureMode::active()) {
+            m_serial.println("OK mode=NORMAL");
+            return;
+        }
+        // No request is stored, so the reboot starts in normal mode.
+        m_serial.println("OK mode=NORMAL rebooting");
+        rebootAfterReply(m_serial);
         return;
     }
 

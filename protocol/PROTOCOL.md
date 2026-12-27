@@ -37,6 +37,9 @@ verified with `IDENTIFY`.
 | `RESET_RUNTIME_DEFAULTS`                            | Resets and synchronously saves runtime defaults without changing calibration                                                     |
 | `FORMAT_KEEP_SETTINGS CONFIRM`                      | Formats LittleFS, clears calibration, and restores the runtime snapshot                                                          |
 | `FACTORY_RESET CONFIRM`                             | Formats LittleFS and synchronously saves runtime defaults and calibration defaults                                               |
+| `GET_CAPTURE_STATUS`                                | `OK mode=NORMAL` or `OK mode=CAPTURE`                                                                                            |
+| `ENTER_CAPTURE_MODE`                                | `OK mode=CAPTURE rebooting`, then the device reboots; `ERR REJECTED` outside running states                                      |
+| `EXIT_CAPTURE_MODE`                                 | `OK mode=NORMAL rebooting` when in capture mode, otherwise `OK mode=NORMAL`                                                      |
 
 Failures use `ERR <CODE> [key=value]`, e.g. `ERR UNKNOWN_KEY` or `ERR INVALID_VALUE
 LED_BRIGHTNESS=999`. Runtime types come from the key: booleans are canonical `0`/`1`, unsigned
@@ -66,6 +69,31 @@ migrated; see the [Python CLI README](../host/python/cadmouse/README.md) for the
 procedure. `RUNNING_STATE_INACTIVITY_TIMEOUT_MS` accepts
 `0..3600000` ms, where zero disables inactivity sleep. `AXIS_LIMIT` accepts `1..350` and clamps
 the HID report values while the descriptor remains fixed at `[-350, +350]`.
+
+## Capture mode
+
+`ENTER_CAPTURE_MODE` stores a one-shot request in the watchdog scratch registers 0 and 1 and
+reboots. The next boot reads and clears the request, then exposes a normal HID device plus a
+vendor-defined input report `0x20` (usage page `0xFF00`). The request does not survive a power
+cycle, so unplugging the device, or any later reset, returns it to normal mode.
+`EXIT_CAPTURE_MODE` reboots without storing a request.
+
+In capture mode the firmware sends only frames on report `0x20`; axis and button reports are
+suppressed, and inactivity sleep is disabled. Each report carries 63 payload bytes, all
+little-endian and packed in this order:
+
+| Offset | Size | Type      | Field                                                                               |
+| -----: | ---: | --------- | ----------------------------------------------------------------------------------- |
+|      0 |    4 | `uint32`  | `seq`: CoreMailbox raw publication count divided by two                             |
+|      4 |    4 | `uint32`  | `timestamp_us`: Core 0 `micros()` at publication; wraps after about 71.6 minutes    |
+|      8 |    1 | `uint8`   | `flags`: bit 0 dt fallback, bit 1 first sample, bit 2 overflow before this frame    |
+|      9 |   18 | `int16`×9 | Raw sensors `s1_x`…`s3_z` as 12-bit counts; mT = count / 7.7                       |
+|     27 |   24 | `float32`×6 | EKF pose `x,y,z,rx,ry,rz` before normalization; rotation in radians               |
+|     51 |   12 | `int16`×6 | Final normalized axes `x,y,z,rx,ry,rz`; ±32767 is full scale                        |
+
+Frames are queued in a fixed 64-frame ring on Core 1. When the ring is full, the newest frame
+is dropped and the next queued frame carries the overflow flag, so the host can see the loss.
+The host can also detect drops from gaps in `seq`.
 
 ## HID LED Master Control
 

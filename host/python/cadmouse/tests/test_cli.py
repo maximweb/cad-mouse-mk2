@@ -30,6 +30,16 @@ def test_telemetry_commands_request_the_selected_snapshot(connection, monkeypatc
     exchange.assert_called_with(connection, "GET_HID_DATA")
 
 
+def test_capture_commands_send_the_matching_request(connection, monkeypatch, capsys):
+    exchange = set_exchange(monkeypatch, {"mode": "CAPTURE"})
+    assert cli.main(["capture", "status"]) == 0
+    exchange.assert_called_with(connection, "GET_CAPTURE_STATUS")
+    assert cli.main(["capture", "enter"]) == 0
+    exchange.assert_called_with(connection, "ENTER_CAPTURE_MODE")
+    assert cli.main(["capture", "exit"]) == 0
+    exchange.assert_called_with(connection, "EXIT_CAPTURE_MODE")
+
+
 def test_telemetry_reports_device_errors(connection, monkeypatch, capsys):
     set_exchange(monkeypatch, error=ProtocolError("NO_DATA state=BOOT"))
     assert cli.main(["telemetry", "hid"]) == 1

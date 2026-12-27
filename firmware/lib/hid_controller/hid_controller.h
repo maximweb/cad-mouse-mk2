@@ -24,6 +24,10 @@ public:
     void task();
     void sendReport(float filtered_state[12], uint16_t buttons, bool forceUpdate);
 
+    /// @brief Sends queued capture frames as vendor input reports (ID 0x20), oldest first.
+    /// Call only in capture mode; never blocks on the endpoint. Runs on Core 0.
+    void sendCaptureFrames();
+
     uint32_t get_last_report_time_ms();
     bool getLastAxisReport(ReportAxes& axes, uint32_t& time_ms) const;
 

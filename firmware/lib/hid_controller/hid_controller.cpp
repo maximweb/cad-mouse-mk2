@@ -1,10 +1,16 @@
 #include "hid_controller.h"
 
 #include "hid_axis_output.h"
+#include "capture_mode.h"
 #include "hid_led_master_report.h"
 #include "runtime_settings.h"
 
+#include <string.h>
+
 namespace {
+    // Input report ID for capture frames; the host filters on this ID and the vendor usage page.
+    constexpr uint8_t CAPTURE_REPORT_ID = 0x20;
+
     const uint8_t hid_report_descriptor[] = {
       HID_USAGE_PAGE(HID_USAGE_PAGE_DESKTOP),             // USAGE_PAGE (Generic Desktop)
       HID_USAGE(HID_USAGE_DESKTOP_MULTI_AXIS_CONTROLLER), // USAGE (Multi-axis Controller)
@@ -54,6 +60,23 @@ namespace {
       HID_COLLECTION_END, // END_COLLECTION
     };
 
+    // Appended after the standard descriptor only in capture mode, so normal boots are unchanged.
+    // One vendor input report of 63 payload bytes fits the 64-byte full-speed interrupt packet with its report ID.
+    const uint8_t capture_report_descriptor_extra[] = {
+      HID_USAGE_PAGE_N(HID_USAGE_PAGE_VENDOR, 2), // USAGE_PAGE (Vendor Defined 0xFF00)
+      HID_USAGE(0x01),                            // USAGE (Vendor Usage 1)
+      HID_COLLECTION(HID_COLLECTION_APPLICATION), // COLLECTION (Application)
+      HID_REPORT_ID(CAPTURE_REPORT_ID)            // REPORT_ID (0x20)
+      HID_LOGICAL_MIN(0),                         // LOGICAL_MINIMUM (0)
+      HID_LOGICAL_MAX_N(255, 2),                  // LOGICAL_MAXIMUM (255)
+      HID_REPORT_SIZE(8),                         // REPORT_SIZE (8)
+      HID_REPORT_COUNT(HidCaptureFrame::SIZE),    // REPORT_COUNT (63)
+      HID_INPUT(HID_DATA | HID_VARIABLE | HID_ABSOLUTE), // INPUT (Data,Var,Abs)
+      HID_COLLECTION_END,                         // END_COLLECTION
+    };
+
+    uint8_t capture_report_descriptor[sizeof(hid_report_descriptor) + sizeof(capture_report_descriptor_extra)];
+
     void set_report_callback(uint8_t report_id, hid_report_type_t report_type, uint8_t const* buffer, uint16_t bufsize)
     {
         uint8_t enabled = 0;
@@ -74,7 +97,14 @@ bool HIDController::begin()
     }
 
     // Initialize the HID device with the report descriptor
-    m_hid.setReportDescriptor(hid_report_descriptor, sizeof(hid_report_descriptor));
+    if (CaptureMode::active()) {
+        memcpy(capture_report_descriptor, hid_report_descriptor, sizeof(hid_report_descriptor));
+        memcpy(capture_report_descriptor + sizeof(hid_report_descriptor), capture_report_descriptor_extra, sizeof(capture_report_descriptor_extra));
+        m_hid.setReportDescriptor(capture_report_descriptor, sizeof(capture_report_descriptor));
+    }
+    else {
+        m_hid.setReportDescriptor(hid_report_descriptor, sizeof(hid_report_descriptor));
+    }
     m_hid.setPollInterval(1); // Force 1000Hz polling to catch data changes ranging from 2ms (RP2350) to 6ms (RP2040)
     m_hid.setReportCallback(nullptr, set_report_callback);
     if (!m_hid.begin()) {
@@ -154,6 +184,32 @@ void HIDController::sendReport(float filtered_state[12], uint16_t buttons, bool 
     task();
 
     m_last_sent_time_ms = now; // Update the timestamp of the last sent report
+}
+
+void HIDController::sendCaptureFrames()
+{
+    task(); // Ensure TinyUSBDevice task is called to handle USB events
+    if (!TinyUSBDevice.mounted()) {
+        return;
+    }
+
+    // Bounded per call so one busy loop iteration cannot starve the sensor read.
+    // A frame is only removed after the endpoint accepted it, so a busy endpoint never loses data.
+    static constexpr uint8_t MAX_FRAMES_PER_CALL = 8;
+    for (uint8_t sent = 0; sent < MAX_FRAMES_PER_CALL; ++sent) {
+        if (!m_hid.ready()) {
+            return;
+        }
+        uint8_t frame[HidCaptureFrame::SIZE];
+        if (!CaptureMode::peekFrame(frame)) {
+            return;
+        }
+        if (!m_hid.sendReport(CAPTURE_REPORT_ID, frame, HidCaptureFrame::SIZE)) {
+            return;
+        }
+        CaptureMode::popFrame();
+        task();
+    }
 }
 
 uint32_t HIDController::get_last_report_time_ms()

@@ -4,6 +4,7 @@
 
 #include "button_controller.h"
 #include "calibration.h"
+#include "capture_mode.h"
 #include "core_mailbox.h"
 #include "diagnostic_snapshot.h"
 #include "dipole_model.h"
@@ -147,6 +148,9 @@ namespace {
 
 void setup()
 {
+    // Must run before the HID descriptor is chosen; it also clears the one-shot boot request.
+    CaptureMode::begin();
+
     PowerManager::begin();
 
     Serial.begin(115200);
@@ -347,7 +351,8 @@ void loop()
 
             const uint32_t inactivity_timeout_ms = RuntimeSettings::instance().snapshot().running_state_inactivity_timeout_ms;
             const uint32_t idle_time_ms = now - hidController.get_last_report_time_ms();
-            if (!wake_grace_active && inactivity_timeout_ms > 0 && idle_time_ms > inactivity_timeout_ms) {
+            // Capture streams frames instead of HID reports, so idle time is not measured from HID activity.
+            if (!wake_grace_active && !CaptureMode::active() && inactivity_timeout_ms > 0 && idle_time_ms > inactivity_timeout_ms) {
                 // Transition to SLEEP on inactivity.
                 // We can infer inactivity by checking time last HID report was sent
                 // as we only send HID on changes in axes or buttons.
@@ -438,7 +443,12 @@ void loop()
         send_hid_report = true;
     }
 
-    if (send_hid_report) {
+    if (CaptureMode::active()) {
+        // Capture replaces normal reports: both share one IN endpoint budget, and a
+        // stream of 63-byte frames must not compete with axis and button reports.
+        hidController.sendCaptureFrames();
+    }
+    else if (send_hid_report) {
         // New data from Core 1 or a button has changed
         hidController.sendReport(latest_estimated_state, buttons, false);
     }
@@ -457,6 +467,38 @@ void loop()
     // Delay next iteration if sleeping
     if (PowerManager::sleepActive()) {
         delay(SLEEP_SAMPLE_INTERVAL_MS);
+    }
+}
+
+namespace {
+    // Core 1 only: builds one capture frame from the sample that produced this EKF output.
+    // The pose is the EKF state before normalization; output is the normalized state HID would use.
+    void publishCaptureSample(const CoreMailbox::RawSensorData& sample, uint32_t raw_sequence,
+                              const float ekf_state[12], const float output_state[12], uint8_t flags)
+    {
+        static bool capture_started = false;
+        if (!CaptureMode::active()) {
+            capture_started = false;
+            return;
+        }
+        if (!capture_started) {
+            flags |= HidCaptureFrame::FLAG_FIRST_SAMPLE;
+            capture_started = true;
+        }
+
+        HidCaptureFrame frame{};
+        // The mailbox adds two per publish (odd value marks a write), so halve it to count publications.
+        frame.seq = raw_sequence / 2u;
+        frame.timestamp_us = sample.timestamp_us;
+        frame.flags = flags;
+        for (int i = 0; i < 9; ++i) {
+            frame.raw[i] = HidCaptureFrame::quantizeRawCounts(sample.values[i]);
+        }
+        for (int i = 0; i < 6; ++i) {
+            frame.pose[i] = ekf_state[i];
+            frame.output[i] = HidCaptureFrame::quantizeNormalized(output_state[i]);
+        }
+        CaptureMode::publishFrame(frame);
     }
 }
 
@@ -502,6 +544,7 @@ void loop1()
         ekf.get_state(estimated_state_first);
         Normalization::apply_normalization_deadzone_isolation(estimated_state_first, deadzone_normalized_state_first, local_sample.filter_config);
         CoreMailbox::publishFiltered(deadzone_normalized_state_first, 0.0f);
+        publishCaptureSample(local_sample, last_raw_seq, estimated_state_first, deadzone_normalized_state_first, HidCaptureFrame::FLAG_DT_FALLBACK);
         return;
     }
 
@@ -510,8 +553,10 @@ void loop1()
     last_time_us = local_sample.timestamp_us;
 
     // Guard against massive timing spikes or clock hiccups
+    uint8_t capture_flags = 0;
     if (dt <= 0.0f || dt > 0.1f) {
         dt = 0.001f; // Fallback to a default 1ms step if timing fails
+        capture_flags |= HidCaptureFrame::FLAG_DT_FALLBACK;
     }
 
     // Local copy to isolate processing memory
@@ -547,6 +592,7 @@ void loop1()
     PERFORMANCE_END(1, PerformanceProfiler::Section::CORE1_NORMALIZATION);
 
     CoreMailbox::publishFiltered(deadzone_normalized_state, dt);
+    publishCaptureSample(local_sample, last_raw_seq, estimated_state, deadzone_normalized_state, capture_flags);
 
     PERFORMANCE_END(1, PerformanceProfiler::Section::CORE1_TOTAL);
 
