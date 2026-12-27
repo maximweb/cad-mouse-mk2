@@ -98,8 +98,8 @@ little-endian and packed in this order:
 |     27 |   24 | `float32`×6 | EKF pose `x,y,z,rx,ry,rz` before normalization; rotation in radians               |
 |     51 |   12 | `int16`×6 | Final normalized axes `x,y,z,rx,ry,rz`; ±32767 is full scale                        |
 
-Frames are queued in a fixed 64-frame ring on Core 1. When the ring is full, the newest frame
-is dropped and the next queued frame carries the overflow flag, so the host can see the loss.
+Frames are queued in a fixed 64-frame ring on Core 1 and sent as fast as the host collects them.
+When the ring is full, the newest frame is dropped and the next queued frame carries the overflow flag, so the host can see the loss.
 The frame counter (flag bits 3-7, modulo 32) advances for every produced frame, so gaps in it show
 how many frames were lost. Gaps in `seq` are normal: the filter consumes only the latest sensor
 sample, so samples it never saw have no frame.

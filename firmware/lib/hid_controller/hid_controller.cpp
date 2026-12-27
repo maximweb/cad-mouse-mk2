@@ -5,11 +5,15 @@
 #include "hid_led_master_report.h"
 #include "runtime_settings.h"
 
+#include <hardware/sync.h>
 #include <string.h>
 
 namespace {
     // Input report ID for capture frames; the host filters on this ID and the vendor usage page.
     constexpr uint8_t CAPTURE_REPORT_ID = 0x20;
+
+    // The TinyUSB completion callback is a free function, so it needs a way to the controller.
+    HIDController* capture_sender = nullptr;
 
     const uint8_t hid_report_descriptor[] = {
       HID_USAGE_PAGE(HID_USAGE_PAGE_DESKTOP),             // USAGE_PAGE (Generic Desktop)
@@ -193,23 +197,36 @@ void HIDController::sendCaptureFrames()
         return;
     }
 
-    // Bounded per call so one busy loop iteration cannot starve the sensor read.
-    // A frame is only removed after the endpoint accepted it, so a busy endpoint never loses data.
-    static constexpr uint8_t MAX_FRAMES_PER_CALL = 8;
-    for (uint8_t sent = 0; sent < MAX_FRAMES_PER_CALL; ++sent) {
-        if (!m_hid.ready()) {
-            return;
-        }
-        uint8_t frame[HidCaptureFrame::SIZE];
-        if (!CaptureMode::peekFrame(frame)) {
-            return;
-        }
-        if (!m_hid.sendReport(CAPTURE_REPORT_ID, frame, HidCaptureFrame::SIZE)) {
-            return;
-        }
-        CaptureMode::popFrame();
-        task();
+    // This only starts the stream (or restarts it after the ring ran empty). Sending once per loop
+    // iteration cannot keep up, so each completed report queues the next one.
+    capture_sender = this;
+    sendNextCaptureFrame();
+}
+
+void HIDController::onReportComplete()
+{
+    sendNextCaptureFrame();
+}
+
+void HIDController::sendNextCaptureFrame()
+{
+    // Never wait: whoever holds the flag is already sending, and the loop retries anyway.
+    // Interrupts off instead of an atomic test-and-set, which the RP2040 does not have.
+    const uint32_t interrupts = save_and_disable_interrupts();
+    const bool busy = m_capture_sending;
+    m_capture_sending = true;
+    restore_interrupts(interrupts);
+    if (busy) {
+        return;
     }
+
+    // A frame is only removed after the endpoint accepted it, so a busy endpoint never loses data.
+    uint8_t frame[HidCaptureFrame::SIZE];
+    if (m_hid.ready() && CaptureMode::peekFrame(frame) && m_hid.sendReport(CAPTURE_REPORT_ID, frame, HidCaptureFrame::SIZE)) {
+        CaptureMode::popFrame();
+    }
+
+    m_capture_sending = false;
 }
 
 uint32_t HIDController::get_last_report_time_ms()
@@ -273,4 +290,11 @@ bool HIDController::axesChanged(const ReportAxes& new_axes, const uint32_t now)
 bool HIDController::buttonsChanged(const ReportButtons& new_buttons)
 {
     return new_buttons.bits != m_report_buttons.bits;
+}
+
+extern "C" void tud_hid_report_complete_cb(uint8_t, uint8_t const*, uint16_t)
+{
+    if (CaptureMode::active() && capture_sender != nullptr) {
+        capture_sender->onReportComplete();
+    }
 }
