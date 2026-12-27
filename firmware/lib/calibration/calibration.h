@@ -20,6 +20,25 @@ namespace Calibration {
         CALIBRATION_SUCCESSFUL_SAVED_FAILED,
     };
 
+    /// Outcome of the latest calibration attempt since boot (RAM only).
+    enum Result {
+        RESULT_NONE,
+        RESULT_OK,
+        RESULT_SAVE_FAILED,
+        RESULT_NO_SAMPLES,
+        RESULT_UNSTABLE,
+        RESULT_WEAK_MOMENT,
+        RESULT_AT_LIMIT,
+    };
+
+    Result get_last_result();
+    void set_last_result(Result result);
+
+    /// Values of the rejected attempt that hit a fit bound; see calibration_limits.h for the bits.
+    uint16_t get_rejected_limits();
+    /// Fit-bound bits for a set of calibration values (moments in A*m^2, offsets in mm and radians).
+    uint16_t limits_at_bounds(const float magnetic_moments[3], const float offsets[6]);
+
     void reset_calibration_data();
     void add_sample(float raw_data[9]);
     uint8_t get_sample_count();
@@ -36,6 +55,8 @@ namespace Calibration {
 
     bool save_calibration_data(const CalibrationData& data);
     bool load_calibration_data(CalibrationData& data);
+    /// False when no calibration file is stored or the filesystem is not mounted.
+    bool calibration_data_exists();
     bool delete_calibration_data();
     bool reset_calibration(DipoleModel& dipole_model);
 }

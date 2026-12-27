@@ -234,7 +234,10 @@ void StateMachine::handle_CALIBRATION_FROM_FILE()
     }
     else {
         // Failed to load calibration data from file, proceed to fresh calibration
-        m_led_controller.queue_blinking_animation(LED_CALIBRATION_FAILURE_COLOR, 200, 200, 2); // blink MAGENTA two times to indicate failed calibration load
+        // A missing file is normal on a new device; only report a file that cannot be read.
+        if (Calibration::calibration_data_exists()) {
+            m_led_controller.queue_blinking_animation(LED_ERROR_COLOR, 200, 200, 3); // blink RED three times to indicate unreadable calibration file
+        }
 
         enter_CALIBRATE_COLLECT();
     }
@@ -253,7 +256,8 @@ bool StateMachine::handle_CALIBRATE_COLLECT_partial(uint32_t now)
 
     // Check for timeout, no new samples during 10 * CALIBRATION_SAMPLE_DELAY_MS
     if (now - m_last_state_change_time_ms > CALIBRATION_SAMPLE_TIMEOUT_MS) {
-        m_led_controller.queue_blinking_animation(LED_CALIBRATION_FAILURE_COLOR, 200, 200, 3); // blink MAGENTA three times to indicate calibration collection timeout
+        m_led_controller.queue_blinking_animation(LED_CALIBRATION_FAILURE_COLOR, 200, 200, 1); // blink MAGENTA one time to indicate calibration collection timeout
+        Calibration::set_last_result(Calibration::RESULT_NO_SAMPLES);
         enter_SENSOR_RECONNECT();
         return true; // Indicate that we have transitioned to the next state
     }
@@ -284,28 +288,40 @@ void StateMachine::handle_CALIBRATE_COMPUTE()
             m_led_controller.queue_blinking_animation(LED_SUCCESS_COLOR, 200, 200, 2); // blink GREEN two times to indicate successful calibration & save
             STATE_LOG_PRINTLN("Calibration data saved successfully.");
             m_calibration_load_state = Calibration::LoadState::CALIBRATION_SUCCESSFUL_SAVED;
+            Calibration::set_last_result(Calibration::RESULT_OK);
             enter_RUNNING();
         }
         else {
             // Failed to save calibration data to file, but calibration was successful
-            m_led_controller.queue_blinking_animation(LED_CALIBRATION_FAILURE_COLOR, 200, 200, 4); // blink MAGENTA four times to indicate calibration success but save failure
+            m_led_controller.queue_blinking_animation(LED_ERROR_COLOR, 200, 200, 4); // blink RED four times to indicate calibration success but save failure
             STATE_LOG_PRINTLN("Calibration successful, but failed to save calibration data to file.");
             m_calibration_load_state = Calibration::LoadState::CALIBRATION_SUCCESSFUL_SAVED_FAILED;
+            Calibration::set_last_result(Calibration::RESULT_SAVE_FAILED);
             enter_RUNNING();
         }
     }
     else {
         // Calibration failed; preserve an existing calibration when available.
         STATE_LOG_PRINTLN("Calibration failed, checking calibration load state.");
+
+        // MAGENTA blinks name the remedy: 1 = no samples, 2 = keep the knob still, 3 = check assembly and limits.
+        // The running color afterwards shows whether an older calibration is still active.
+        uint8_t blinks = 3;
+        if (Calibration::get_last_result() == Calibration::RESULT_NO_SAMPLES) {
+            blinks = 1;
+        }
+        else if (Calibration::get_last_result() == Calibration::RESULT_UNSTABLE) {
+            blinks = 2;
+        }
+        m_led_controller.queue_blinking_animation(LED_CALIBRATION_FAILURE_COLOR, 200, 200, blinks);
+
         if (get_calibration_load_state() == Calibration::LoadState::NO_FILE_USING_DEFAULTS) {
             // Never had any calibration data, so we are running without calibration
             m_calibration_load_state = Calibration::LoadState::CALIBRATION_FAILED;
-            m_led_controller.queue_blinking_animation(LED_CALIBRATION_FAILURE_COLOR, 200, 200, 6); // blink MAGENTA six times to indicate no calibration is available
             enter_RUNNING_WITHOUT_CALIBRATION();
         }
         else {
             // An old calibration from file or a previous successful calibration remains active.
-            m_led_controller.queue_blinking_animation(LED_CALIBRATION_FAILURE_COLOR, 200, 200, 5); // blink MAGENTA five times to indicate fresh calibration failure
             enter_RUNNING();
         }
     }

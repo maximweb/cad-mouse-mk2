@@ -30,7 +30,7 @@ verified with `IDENTIFY`.
 | `GET_PARAMETER RUNNING_STATE_INACTIVITY_TIMEOUT_MS` | `OK RUNNING_STATE_INACTIVITY_TIMEOUT_MS=60000`                                                                                   |
 | `SET_PARAMETER AXIS_LIMIT=200`                      | `OK AXIS_LIMIT=200`                                                                                                              |
 | `START_CALIBRATION`                                 | `OK state=CALIBRATE_COLLECT` or `ERR REJECTED`                                                                                   |
-| `GET_CALIBRATION_STATUS`                            | `OK state=RUNNING load_state=FROM_FILE samples=0 target_samples=100`                                                             |
+| `GET_CALIBRATION_STATUS`                            | `OK state=RUNNING load_state=FROM_FILE samples=0 target_samples=100 last_result=NONE at_limit=none`                              |
 | `GET_CALIBRATION_DATA`                              | Named `moment_1..3` and `offset_x/y/z/rx/ry/rz` key-value pairs                                                                  |
 | `GET_SENSOR_DATA`                                   | Latest complete sensor sample, last read status, ages, and current state                                                         |
 | `GET_HID_DATA`                                      | Latest filtered axes and last queued HID axes, their ages, and current state                                                     |
@@ -40,6 +40,13 @@ verified with `IDENTIFY`.
 | `GET_CAPTURE_STATUS`                                | `OK mode=NORMAL` or `OK mode=CAPTURE`                                                                                            |
 | `ENTER_CAPTURE_MODE`                                | `OK mode=CAPTURE rebooting`, then the device reboots; `ERR REJECTED` outside running states                                      |
 | `EXIT_CAPTURE_MODE`                                 | `OK mode=NORMAL rebooting` when in capture mode, otherwise `OK mode=NORMAL`                                                      |
+
+`last_result` describes the latest calibration attempt since boot: `NONE`, `OK`, `SAVE_FAILED`
+(applied but not stored), `NO_SAMPLES`, `UNSTABLE` (sensor readings varied too much), `WEAK_MOMENT`
+or `AT_LIMIT`. All but `OK`, `SAVE_FAILED` and `NONE` leave the previous calibration in place.
+`at_limit` is `none` or a comma-separated list of `x`, `y`, `z`, `rx`, `ry`, `rz` and `moment_1..3`
+that sit on a fit bound. It refers to the rejected attempt when `last_result=AT_LIMIT`, and to the
+active calibration otherwise.
 
 Failures use `ERR <CODE> [key=value]`, e.g. `ERR UNKNOWN_KEY` or `ERR INVALID_VALUE
 LED_BRIGHTNESS=999`. Runtime types come from the key: booleans are canonical `0`/`1`, unsigned

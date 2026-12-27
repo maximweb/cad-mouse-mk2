@@ -37,16 +37,18 @@ events that share a color.
 | --- | --- | --- | ---: | --- |
 | `LED_SUCCESS_COLOR` | `0x00FF00` | Green | 1 | Sensor check succeeded |
 | `LED_CALIBRATION_SUCCESS_COLOR` | `0x00FFFF` | Cyan | 1 | Calibration file loaded successfully |
-| `LED_CALIBRATION_FAILURE_COLOR` | `0xFF00FF` | Magenta | 1 | Filesystem initialization failed at startup |
-| `LED_CALIBRATION_FAILURE_COLOR` | `0xFF00FF` | Magenta | 2 | Calibration file could not be loaded; fresh calibration starts |
-| `LED_CALIBRATION_FAILURE_COLOR` | `0xFF00FF` | Magenta | 3 | Calibration sample collection timed out |
-| `LED_CALIBRATION_FAILURE_COLOR` | `0xFF00FF` | Magenta | 4 | Fresh calibration succeeded, but saving failed |
-| `LED_CALIBRATION_FAILURE_COLOR` | `0xFF00FF` | Magenta | 5 | Fresh calibration failed; existing calibration remains active |
-| `LED_CALIBRATION_FAILURE_COLOR` | `0xFF00FF` | Magenta | 6 | Fresh calibration failed; no calibration is available |
+| `LED_ERROR_COLOR` | `0xFF0000` | Red | 2 | Filesystem initialization failed at startup |
+| `LED_ERROR_COLOR` | `0xFF0000` | Red | 3 | Stored calibration file cannot be read; fresh calibration starts |
+| `LED_ERROR_COLOR` | `0xFF0000` | Red | 4 | Fresh calibration succeeded, but saving failed |
+| `LED_CALIBRATION_FAILURE_COLOR` | `0xFF00FF` | Magenta | 1 | Calibration sample collection failed or timed out |
+| `LED_CALIBRATION_FAILURE_COLOR` | `0xFF00FF` | Magenta | 2 | Calibration rejected: readings unstable; keep the knob still and retry |
+| `LED_CALIBRATION_FAILURE_COLOR` | `0xFF00FF` | Magenta | 3 | Calibration rejected: value at a fit limit or weak magnet; check the assembly and limits |
 | `LED_SUCCESS_COLOR` | `0x00FF00` | Green | 2 | Fresh calibration succeeded and was saved |
 
-The blink code is unique per event within a color. Filesystem and
-calibration-file failures use the same Magenta family.
+Red blinks report storage failures and start at 2, so a brief red sensor-error
+spinner is not mistaken for a code. Magenta blinks report calibration failures;
+the running color afterwards shows whether an older calibration is still active.
+`GET_CALIBRATION_STATUS` gives the details.
 `LED_CALIBRATION_SUCCESS_COLOR` and `LED_INPUT_GLOW_COLOR` also share `0x00FFFF`,
 but one is a queued event and the other is a permanent dynamic effect.
 

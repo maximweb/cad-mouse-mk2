@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "calibration.h"
+#include "calibration_limits.h"
 #include "capture_mode.h"
 #include "diagnostic_snapshot.h"
 #include "dipole_model.h"
@@ -61,6 +62,27 @@ namespace {
                 return "CALIBRATION_SUCCESSFUL_SAVED_FAILED";
         }
         return "UNKNOWN_LOAD_STATE";
+    }
+
+    const char* calibration_result_name(Calibration::Result result)
+    {
+        switch (result) {
+            case Calibration::RESULT_NONE:
+                return "NONE";
+            case Calibration::RESULT_OK:
+                return "OK";
+            case Calibration::RESULT_SAVE_FAILED:
+                return "SAVE_FAILED";
+            case Calibration::RESULT_NO_SAMPLES:
+                return "NO_SAMPLES";
+            case Calibration::RESULT_UNSTABLE:
+                return "UNSTABLE";
+            case Calibration::RESULT_WEAK_MOMENT:
+                return "WEAK_MOMENT";
+            case Calibration::RESULT_AT_LIMIT:
+                return "AT_LIMIT";
+        }
+        return "UNKNOWN_RESULT";
     }
 }
 
@@ -449,7 +471,23 @@ void SerialCommandController::sendCalibrationStatus()
     m_serial.print(" samples=");
     m_serial.print(Calibration::get_sample_count());
     m_serial.print(" target_samples=");
-    m_serial.println(CALIBRATION_SAMPLE_COUNT);
+    m_serial.print(CALIBRATION_SAMPLE_COUNT);
+
+    const Calibration::Result result = Calibration::get_last_result();
+    uint16_t limits = Calibration::get_rejected_limits();
+    if (result != Calibration::RESULT_AT_LIMIT) {
+        float magnetic_moments[3];
+        float offsets[6];
+        m_dipole_model.get_magnetic_moments(magnetic_moments);
+        m_dipole_model.get_offsets(offsets);
+        limits = Calibration::limits_at_bounds(magnetic_moments, offsets);
+    }
+    char limit_names[64];
+    CalibrationLimits::format(limits, limit_names, sizeof(limit_names));
+    m_serial.print(" last_result=");
+    m_serial.print(calibration_result_name(result));
+    m_serial.print(" at_limit=");
+    m_serial.println(limit_names);
 }
 
 void SerialCommandController::startCalibration()

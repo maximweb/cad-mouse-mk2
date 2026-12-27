@@ -1,5 +1,6 @@
 #include "calibration.h"
 
+#include "calibration_limits.h"
 #include "calibration_record.h"
 #include "dipole_model.h"
 #include "filesystem_manager.h"
@@ -27,6 +28,57 @@ static struct {
     uint8_t count = 0;
 } stats;
 
+static Calibration::Result last_result = Calibration::RESULT_NONE;
+static uint16_t rejected_limits = 0;
+
+static const float OFFSET_MIN_BOUNDS[6] = {
+  CALIBRATION_FIT_X_MIN,
+  CALIBRATION_FIT_Y_MIN,
+  CALIBRATION_FIT_Z_MIN,
+  CALIBRATION_FIT_RX_MIN / 180.0f * 3.14159265f,
+  CALIBRATION_FIT_RY_MIN / 180.0f * 3.14159265f,
+  CALIBRATION_FIT_RZ_MIN / 180.0f * 3.14159265f,
+};
+static const float OFFSET_MAX_BOUNDS[6] = {
+  CALIBRATION_FIT_X_MAX,
+  CALIBRATION_FIT_Y_MAX,
+  CALIBRATION_FIT_Z_MAX,
+  CALIBRATION_FIT_RX_MAX / 180.0f * 3.14159265f,
+  CALIBRATION_FIT_RY_MAX / 180.0f * 3.14159265f,
+  CALIBRATION_FIT_RZ_MAX / 180.0f * 3.14159265f,
+};
+
+Calibration::Result Calibration::get_last_result()
+{
+    return last_result;
+}
+
+void Calibration::set_last_result(Result result)
+{
+    last_result = result;
+}
+
+uint16_t Calibration::get_rejected_limits()
+{
+    return rejected_limits;
+}
+
+uint16_t Calibration::limits_at_bounds(const float magnetic_moments[3], const float offsets[6])
+{
+    uint16_t mask = 0;
+    for (int i = 0; i < 6; ++i) {
+        if (CalibrationLimits::atLimit(offsets[i], OFFSET_MIN_BOUNDS[i], OFFSET_MAX_BOUNDS[i])) {
+            mask |= 1u << i;
+        }
+    }
+    for (int i = 0; i < 3; ++i) {
+        if (CalibrationLimits::atLimit(magnetic_moments[i], -CALIBRATION_FIT_MOMENT_BOUNDS, CALIBRATION_FIT_MOMENT_BOUNDS)) {
+            mask |= 1u << (6 + i);
+        }
+    }
+    return mask;
+}
+
 void Calibration::reset_calibration_data()
 {
     for (int i = 0; i < 9; ++i) {
@@ -34,6 +86,8 @@ void Calibration::reset_calibration_data()
         stats.sq_sum[i] = 0.0f;
     }
     stats.count = 0;
+    last_result = RESULT_NONE;
+    rejected_limits = 0;
 }
 
 void Calibration::add_sample(float raw_data[9])
@@ -197,6 +251,7 @@ bool Calibration::compute_calibration(float magnetic_moments[3], float offsets[6
     // Fail early if no/insufficient samples
     if (stats.count < 10) {
         Serial.println("Insufficient samples for calibration");
+        last_result = RESULT_NO_SAMPLES;
         return false;
     }
 
@@ -223,6 +278,7 @@ bool Calibration::compute_calibration(float magnetic_moments[3], float offsets[6
                 Serial.print(", ");
         }
         Serial.println();
+        last_result = RESULT_UNSTABLE;
         return false;
     }
 
@@ -269,25 +325,8 @@ bool Calibration::compute_calibration(float magnetic_moments[3], float offsets[6
     calibrationModel.set_magnetic_moments(fitted_magnetic_moments);
 
     // Fit offsets using the optimized magnetic moments
-    float min_bounds_offsets[6] = {
-      CALIBRATION_FIT_X_MIN,
-      CALIBRATION_FIT_Y_MIN,
-      CALIBRATION_FIT_Z_MIN,
-      CALIBRATION_FIT_RX_MIN / 180.0f * 3.14159265f,
-      CALIBRATION_FIT_RY_MIN / 180.0f * 3.14159265f,
-      CALIBRATION_FIT_RZ_MIN / 180.0f * 3.14159265f,
-    }; // Lower bounds for offsets
-    float max_bounds_offsets[6] = {
-      CALIBRATION_FIT_X_MAX,
-      CALIBRATION_FIT_Y_MAX,
-      CALIBRATION_FIT_Z_MAX,
-      CALIBRATION_FIT_RX_MAX / 180.0f * 3.14159265f,
-      CALIBRATION_FIT_RY_MAX / 180.0f * 3.14159265f,
-      CALIBRATION_FIT_RZ_MAX / 180.0f * 3.14159265f,
-    }; // Upper bounds for offsets
-
     float fitted_offsets[6] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f}; // Start with zero offsets
-    solve_least_squares(fitted_offsets, 6, means, calibrationModel, get_model_func_offsets, min_bounds_offsets, max_bounds_offsets);
+    solve_least_squares(fitted_offsets, 6, means, calibrationModel, get_model_func_offsets, OFFSET_MIN_BOUNDS, OFFSET_MAX_BOUNDS);
 
 #if DEBUG_CALIBRATION_SERIAL
     CAL_LOG_PRINT("Fitted offsets: ");
@@ -322,7 +361,7 @@ bool Calibration::compute_calibration(float magnetic_moments[3], float offsets[6
     // Error check: If the refined magnetic moments are out of bounds, or too small
     bool moments_out_of_bounds[3] = {false, false, false};
     for (int i = 0; i < 3; ++i) {
-        if (fitted_magnetic_moments[i] < min_bounds[i] || fitted_magnetic_moments[i] > max_bounds[i]) {
+        if (CalibrationLimits::atLimit(fitted_magnetic_moments[i], min_bounds[i], max_bounds[i])) {
             moments_out_of_bounds[i] = true;
         }
     }
@@ -356,12 +395,19 @@ bool Calibration::compute_calibration(float magnetic_moments[3], float offsets[6
         }
 
         Serial.println();
+        last_result = RESULT_WEAK_MOMENT;
+        for (int i = 0; i < 3; ++i) {
+            if (moments_out_of_bounds[i]) {
+                last_result = RESULT_AT_LIMIT;
+                rejected_limits |= 1u << (6 + i);
+            }
+        }
         return false;
     }
 
     // Redo the offsets fitting using the refined magnetic moments to refine the offsets further
     calibrationModel.set_magnetic_moments(fitted_magnetic_moments);
-    solve_least_squares(fitted_offsets, 6, means, calibrationModel, get_model_func_offsets, min_bounds_offsets, max_bounds_offsets);
+    solve_least_squares(fitted_offsets, 6, means, calibrationModel, get_model_func_offsets, OFFSET_MIN_BOUNDS, OFFSET_MAX_BOUNDS);
 
 #if DEBUG_CALIBRATION_SERIAL
     CAL_LOG_PRINT("Refined offsets after magnetic moments fitting: ");
@@ -376,7 +422,7 @@ bool Calibration::compute_calibration(float magnetic_moments[3], float offsets[6
     // Final error check: If the refined offsets are out of bounds
     bool offsets_out_of_bounds[6] = {false, false, false, false, false, false};
     for (int i = 0; i < 6; ++i) {
-        if (fitted_offsets[i] < min_bounds_offsets[i] || fitted_offsets[i] > max_bounds_offsets[i]) {
+        if (CalibrationLimits::atLimit(fitted_offsets[i], OFFSET_MIN_BOUNDS[i], OFFSET_MAX_BOUNDS[i])) {
             offsets_out_of_bounds[i] = true;
         }
     }
@@ -391,6 +437,8 @@ bool Calibration::compute_calibration(float magnetic_moments[3], float offsets[6
 
     if (offsets_invalid) {
         Serial.println("Offsets are invalid: At bounds: ");
+        last_result = RESULT_AT_LIMIT;
+        rejected_limits = limits_at_bounds(fitted_magnetic_moments, fitted_offsets);
         for (int i = 0; i < 6; ++i) {
             Serial.print(offsets_out_of_bounds[i] ? "1" : "0");
             if (i < 5)
@@ -448,6 +496,11 @@ bool Calibration::save_calibration_data(const CalibrationData& data)
     }
 
     return true;
+}
+
+bool Calibration::calibration_data_exists()
+{
+    return FilesystemManager::isReady() && LittleFS.exists("/calibration.bin");
 }
 
 bool Calibration::load_calibration_data(CalibrationData& data)

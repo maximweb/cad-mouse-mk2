@@ -182,7 +182,7 @@ void setup()
     stateMachine.enter_BOOT();
 
     if (!filesystem_ready) {
-        ledController.queue_blinking_animation(LED_CALIBRATION_FAILURE_COLOR, 200, 200, 1); // blink MAGENTA one time to indicate filesystem initialization failure
+        ledController.queue_blinking_animation(LED_ERROR_COLOR, 200, 200, 2); // blink RED two times to indicate filesystem initialization failure
     }
 }
 

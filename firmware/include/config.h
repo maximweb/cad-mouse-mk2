@@ -33,8 +33,8 @@
 #define LED_RUNNING_WITHOUT_CALIBRATION_COLOR 0xFF6600 // Orange
 
 // Input glow effect during normal running
-#define LED_USE_INPUT_GLOW_EFFECT true    // Set false to disable LED input glow effect
-#define LED_INPUT_GLOW_COLOR 0x00FFFF     // Cyan
+#define LED_USE_INPUT_GLOW_EFFECT true // Set false to disable LED input glow effect
+#define LED_INPUT_GLOW_COLOR 0x00FFFF  // Cyan
 #define LED_INPUT_GLOW_USE_AXIS_COLORS false
 #define LED_INPUT_GLOW_X_POS_COLOR 0xB25959  // Muted rose red
 #define LED_INPUT_GLOW_X_NEG_COLOR 0x59B2B2  // Muted teal
@@ -48,8 +48,8 @@
 #define LED_INPUT_GLOW_RY_NEG_COLOR 0xB259B2 // Muted magenta
 #define LED_INPUT_GLOW_RZ_POS_COLOR 0x59B285 // Muted sea green
 #define LED_INPUT_GLOW_RZ_NEG_COLOR 0xB25985 // Muted rose
-#define LED_INPUT_GLOW_MIN_BRIGHTNESS 10  // 0..255; floor for input glow, must be <= LED_BRIGHTNESS and MAX
-#define LED_INPUT_GLOW_MAX_BRIGHTNESS 255 // 0..255; peak input-glow brightness, must be >= LED_BRIGHTNESS and MIN
+#define LED_INPUT_GLOW_MIN_BRIGHTNESS 10     // 0..255; floor for input glow, must be <= LED_BRIGHTNESS and MAX
+#define LED_INPUT_GLOW_MAX_BRIGHTNESS 255    // 0..255; peak input-glow brightness, must be >= LED_BRIGHTNESS and MIN
 
 // Power-transition effects
 #define LED_FADE_OFF_DURATION_MS 2000 // Time it takes to fade LEDs off before sleep
@@ -109,12 +109,12 @@
 #define CALIBRATION_FIT_Y_MAX 1.0f   // mm; must be >= Y_MIN
 #define CALIBRATION_FIT_Z_MIN -1.0f  // mm; must be <= Z_MAX
 #define CALIBRATION_FIT_Z_MAX 1.0f   // mm; must be >= Z_MIN
-#define CALIBRATION_FIT_RX_MIN -1.0f // degrees; must be <= RX_MAX
-#define CALIBRATION_FIT_RX_MAX 1.0f  // degrees; must be >= RX_MIN
-#define CALIBRATION_FIT_RY_MIN -1.0f // degrees; must be <= RY_MAX
-#define CALIBRATION_FIT_RY_MAX 1.0f  // degrees; must be >= RY_MIN
-#define CALIBRATION_FIT_RZ_MIN -1.0f // degrees; must be <= RZ_MAX
-#define CALIBRATION_FIT_RZ_MAX 1.0f  // degrees; must be >= RZ_MIN
+#define CALIBRATION_FIT_RX_MIN -3.0f // degrees; must be <= RX_MAX
+#define CALIBRATION_FIT_RX_MAX 3.0f  // degrees; must be >= RX_MIN
+#define CALIBRATION_FIT_RY_MIN -3.0f // degrees; must be <= RY_MAX
+#define CALIBRATION_FIT_RY_MAX 3.0f  // degrees; must be >= RY_MIN
+#define CALIBRATION_FIT_RZ_MIN -5.0f // degrees; must be <= RZ_MAX
+#define CALIBRATION_FIT_RZ_MAX 5.0f  // degrees; must be >= RZ_MIN
 
 // =============================================================================
 // DIPOLE MODEL

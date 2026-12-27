@@ -43,7 +43,7 @@ public:
                 - Visualizer: blinke once CYAN LED to indicate successful calibration load
             - If unsuccessful
                 - transition to CALIBRATE_COLLECT state
-                - Visualizer: blink once MAGENTA LED to indicate failed calibration load
+                - Visualizer: blink RED three times if a stored file cannot be read; none if there is no file
             - Visualizer (permanent): Unchanged
         */
         CALIBRATION_FROM_FILE,
@@ -52,7 +52,7 @@ public:
             Either during BOOT when CALIBRATION_FROM_FILE fails, or during RUNNING triggered by dual long button press.
             - Collect raw sensor data for calibration
                 - On timeout
-                    - transition to SENSOR_ERROR state
+                    - transition to SENSOR_RECONNECT state
                     - Visualizer: blink once MAGENTA LED to indicate calibration collection timeout
                 - On successful collection of enough samples
                     - transition to CALIBRATE_COMPUTE state
@@ -61,15 +61,15 @@ public:
         CALIBRATE_COLLECT,
         /*
             Perform calibration; must be done after CALIBRATE_COLLECT state
-            - If calibration fails and no data from file
-                - transition to RUNNING_WITHOUT_CALIBRATION state
-                - Visualizer: blink twice MAGENTA LED to indicate calibration failure
+            - If calibration fails
+                - keep the older calibration (RUNNING), else RUNNING_WITHOUT_CALIBRATION
+                - Visualizer: blink MAGENTA twice if the knob moved, three times if the fit was rejected
             - If calibration succeeds and saving to file fails
                 - transition to RUNNING state
-                - Visualizer: blink three times MAGENTA LED to indicate calibration success but save failure
+                - Visualizer: blink RED four times
             - If calibration succeeds and saving to file succeeds
                 - transition to RUNNING state
-                - Visualizer: blink once GREEN LED to indicate successful calibration and save
+                - Visualizer: blink GREEN twice
             - Visualizer (permanent): Unchanged
         */
         CALIBRATE_COMPUTE,
