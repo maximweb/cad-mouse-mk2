@@ -149,13 +149,7 @@ def cube(output, columns=34, rows=15, braille=True, motion=None, color=False):
     Returns:
         A list of rows strings showing columns characters each. Edges behind the cube are left out.
     """
-    if motion is None:
-        angles = [value * _TURN for value in output[3:]]
-
-        def place(point):
-            return [a + _SHIFT * b for a, b in zip(_rotate(point, angles), output[:3])]
-    else:
-        place = motion.place
+    place = _placement(output, motion)
     moved = {corner: place(corner) for corner in _CORNERS}
     width, height = columns * 2, rows * 4
     faces = _visible_faces(moved)
@@ -195,6 +189,45 @@ def _framed(lines, columns, blocked, output, braille, color):
 
     left, right = side(0, -1, upright, heavy_upright), side(0, 1, upright, heavy_upright)
     return [edge(1, corners[0], corners[1]), *(left + line + right for line in lines), edge(-1, *corners[2:])]
+
+
+_FACE_NAMES = {(2, 1): "top", (2, -1): "bottom", (1, -1): "front", (1, 1): "back", (0, -1): "left", (0, 1): "right"}
+_MARKS = {(2, 1): _CROSS, (2, -1): _CIRCLE, (1, -1): _ARROW}
+
+
+def faces(output, motion=None):
+    """Return the faces of the cube that point at the camera, for drawing it elsewhere.
+
+    The camera is level, _DISTANCE (6) units in front of the origin, looking along +y.
+
+    Args:
+        output: Six values in -1..1 in pose order.
+        motion: Motion to place the cube with, instead of the outputs.
+
+    Returns:
+        A list of {"name", "corners", "marks"}: four corners in drawing order and the line segments
+        marking the face, all as x (right), y (away), z (up).
+    """
+    place = _placement(output, motion)
+    moved = {corner: place(corner) for corner in _CORNERS}
+    result = []
+    for axis, sign in _visible_faces(moved):
+        corners = []
+        for first, second in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+            corner = [first, second]
+            corner.insert(axis, sign)
+            corners.append(moved[tuple(corner)])
+        marks = [[place(a), place(b)] for a, b in _MARKS.get((axis, sign), [])]
+        result.append({"name": _FACE_NAMES[axis, sign], "corners": corners, "marks": marks})
+    return result
+
+
+def _placement(output, motion):
+    """Return the function that places a point of the cube."""
+    if motion is not None:
+        return motion.place
+    angles = [value * _TURN for value in output[3:]]
+    return lambda point: [a + _SHIFT * b for a, b in zip(_rotate(point, angles), output[:3])]
 
 
 def bar(value, half=6, full="\u2588", empty="\u2591", middle="\u2502"):

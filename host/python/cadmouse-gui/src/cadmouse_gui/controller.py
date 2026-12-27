@@ -185,6 +185,14 @@ class DeviceController:
                 return session.get_settings()
             if operation == "apply":
                 return session.apply_settings(args[0])
+            if operation == "apply-backed-up":
+                changes, backup = args
+                current = session.get_settings()
+                changes = {name: value for name, value in changes.items() if abs(value - current[name]) > 1e-4}
+                if not changes:
+                    return {"applied": {}, "backup": None}
+                applied = write_changes(session.connection, changes, current, backup)
+                return {"applied": applied, "backup": str(backup)}
             if operation == "apply-limits":
                 suggestion, session_path = args
                 current = session.get_settings()

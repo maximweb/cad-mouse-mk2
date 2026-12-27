@@ -44,6 +44,14 @@ last one. It then lists the suggested limits next to your current ones. **Apply 
 and saves the previous settings next to the session; it needs a connected device. Sessions are the
 same files the command line uses, so **Show suggestion** also opens one recorded there.
 
+## Try isolation and response curve
+
+The **Try isolation and response curve** section is the dashboard form of `cadmouse try`: a cube
+follows the knob while two sliders change the powers. The device filters with the tried values in
+memory only, so nothing is saved until **Save to device**, which is enabled after **Stop** and keeps
+a backup of the previous settings. **Compare with device** (key `c`) switches to the saved values and
+**Recentre** (space) resets the cube. It needs firmware with `TRY_PARAMETER`.
+
 ## Use
 
 Choose a theme with the Auto, Light, or Dark icon button in the top-right;

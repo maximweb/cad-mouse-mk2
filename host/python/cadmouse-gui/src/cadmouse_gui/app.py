@@ -8,16 +8,18 @@ import math
 from datetime import datetime, timedelta, timezone
 
 from dash import ALL, Dash, Input, Output, State, ctx, dcc, html, no_update
+from flask import jsonify
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 from werkzeug.serving import WSGIRequestHandler
 
 from cadmouse import limits
 from cadmouse.settings import PARAMETER_TYPES
-from .capture_session import CaptureSession
+from .capture_session import DEFAULT_FOLDER, CaptureSession
 from .capture_view import capture_figure, capture_section, capture_status
 from .controller import DeviceController, MAX_POLL_INTERVAL_SECONDS, MIN_POLL_INTERVAL_SECONDS
 from .limits_view import guide_text, limits_section, suggestion_table
+from .try_view import changed_powers, try_section, try_status
 
 
 SETTING_METADATA = {
@@ -709,6 +711,7 @@ def create_app(controller=None, capture=None):
             dcc.Interval(id="display-tick", interval=1000),
         ]),
         limits_section(),
+        try_section(),
         capture_section(),
     ], id="dashboard", className="theme-auto")
 
@@ -986,6 +989,91 @@ def create_app(controller=None, capture=None):
         except (RuntimeError, ValueError, OSError) as error:
             return f"Error: {error}", no_update, unchanged
         message = f"Applied: {json.dumps(result['applied'])}\nPrevious settings saved to {result['backup']}"
+        return message, settings, [
+            setting_value_to_control(item["name"], settings.get(item["name"])) for item in ids
+        ]
+
+    app.server.add_url_rule("/try/scene", "try_scene", lambda: jsonify(capture.live()))
+
+    @app.callback(
+        Output("try-message", "children"),
+        Input("try-start", "n_clicks"), Input("try-stop", "n_clicks"),
+        Input("try-compare", "n_clicks"), Input("try-recentre", "n_clicks"),
+        Input("try-isolation", "value"), Input("try-curve", "value"),
+        Input("try-mode", "value"), Input("try-speed", "value"),
+        prevent_initial_call=True,
+    )
+    def control_try(_start, _stop, _compare, _recentre, isolation, curve, mode, speed):
+        trigger = ctx.triggered_id
+        try:
+            if trigger == "try-start":
+                capture.start_try()
+                return "Starting; the device reboots first."
+            if trigger == "try-stop":
+                capture.stop()
+                return "Stopping."
+        except (RuntimeError, ValueError, OSError) as error:
+            return f"Error: {error}"
+        if capture.snapshot()["kind"] != "try":
+            return ""
+        command = {
+            "try-compare": ("compare",),
+            "try-recentre": ("recentre",),
+            "try-isolation": ("set", "ISOLATION_POWER", isolation),
+            "try-curve": ("set", "RESPONSE_CURVE_POWER", curve),
+            "try-mode": ("mode", mode == "speed"),
+            "try-speed": ("speed", speed),
+        }[trigger]
+        capture.command(command)
+        return ""
+
+    @app.callback(
+        Output("try-status", "children"),
+        Output("try-start", "disabled"), Output("try-stop", "disabled"),
+        Output("try-compare", "disabled"), Output("try-recentre", "disabled"), Output("try-save", "disabled"),
+        Output("try-isolation", "value"), Output("try-curve", "value"),
+        Output("try-mode", "value"), Output("try-speed", "value"), Output("try-synced", "data"),
+        Input("capture-tick", "n_intervals"),
+        State("try-synced", "data"),
+    )
+    def display_try(_tick, synced):
+        state = capture.snapshot()
+        running = state["state"] in ("starting", "recording", "stopping")
+        live = state["kind"] == "try" and state["state"] == "recording"
+        trial = state["trial"]
+        # The controls take the device's values once per run; afterwards they belong to the user.
+        if trial and synced != state["run"]:
+            controls = (trial["values"]["ISOLATION_POWER"], trial["values"]["RESPONSE_CURVE_POWER"],
+                        "speed" if trial["speed_mode"] else "position", trial["speed"], state["run"])
+        else:
+            controls = (no_update,) * 5
+        return (
+            try_status(state), running, not (running and state["kind"] == "try"), not live, not live,
+            running or not changed_powers(state), *controls,
+        )
+
+    @app.callback(
+        Output("action-status", "children", allow_duplicate=True),
+        Output("loaded-settings", "data", allow_duplicate=True),
+        Output({"type": "setting", "name": ALL}, "value", allow_duplicate=True),
+        Input("try-save", "n_clicks"),
+        State({"type": "setting", "name": ALL}, "id"),
+        prevent_initial_call=True,
+    )
+    def save_powers(_clicks, ids):
+        unchanged = [no_update] * len(ids)
+        try:
+            changes = changed_powers(capture.snapshot())
+            if not changes:
+                raise ValueError("Nothing to save.")
+            backup = DEFAULT_FOLDER / f"try-backup-{datetime.now():%Y%m%d-%H%M%S}.json"
+            result = controller.call("apply-backed-up", changes, backup)
+            if not result["applied"]:
+                return "The device already has these values.", no_update, unchanged
+            settings = controller.call("settings")
+        except (RuntimeError, ValueError, OSError) as error:
+            return f"Error: {error}", no_update, unchanged
+        message = f"Saved: {json.dumps(result['applied'])}\nPrevious settings saved to {result['backup']}"
         return message, settings, [
             setting_value_to_control(item["name"], settings.get(item["name"])) for item in ids
         ]

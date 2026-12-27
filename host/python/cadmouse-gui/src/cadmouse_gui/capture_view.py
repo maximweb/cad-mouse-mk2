@@ -108,7 +108,7 @@ def capture_figure(frames, theme="light"):
 
 def capture_status(state):
     """Describe a capture session snapshot in one or two lines."""
-    if state["state"] == "idle":
+    if state["state"] == "idle" or state.get("kind") == "try":
         return "Not recording."
     lines = [
         f"{state['state'].capitalize()}: {state['path']}",

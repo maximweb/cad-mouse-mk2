@@ -11,10 +11,88 @@ import signal
 import threading
 import time
 
-from cadmouse import limits
+from cadmouse import limits, view
 from cadmouse.capture import lost_frames
+from cadmouse.trial import run_trial
 
 BATCH_SECONDS = 0.05
+SCENE_SECONDS = 1 / 30
+
+
+def _follow_dashboard(stop):
+    """Leave Ctrl+C to the dashboard and end with it."""
+    if threading.current_thread() is threading.main_thread():
+        # Ctrl+C reaches every process of the terminal. The dashboard stops the recording through the
+        # event instead, so that the device is not interrupted while returning to normal mode.
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+    parent = multiprocessing.parent_process()
+    if parent is not None:
+        # Without this, a killed dashboard would leave an open-ended recording running.
+        def stop_with_parent():
+            parent.join()
+            stop.set()
+
+        threading.Thread(target=stop_with_parent, daemon=True).start()
+
+
+def describe_scene(trial):
+    """Return what the page needs to draw one moment of a trial."""
+    motion = trial.motion if trial.speed_mode else None
+    blocked = motion.blocked(trial.output) if motion else set()
+    # Near and far have no side of the frame; the page flashes behind or in front of the cube instead.
+    limits_hit = ((0, -1, "left"), (0, 1, "right"), (2, 1, "top"), (2, -1, "bottom"),
+                  (1, 1, "away"), (1, -1, "toward"))
+    sides = [name for axis, sign, name in limits_hit if axis in blocked and trial.output[axis] * sign > 0]
+    return {"output": list(trial.output), "faces": view.faces(trial.output, motion),
+            "framed": motion is not None, "sides": sides, "stopped": sorted(blocked)}
+
+
+def _describe_settings(trial):
+    return {"device": {name: trial.device[name] for name in trial.values}, "values": dict(trial.values),
+            "comparing": trial.comparing, "speed_mode": trial.speed_mode, "speed": trial.speed}
+
+
+def run_try(recorder, stop, messages, commands):
+    """Run a trial for the dashboard, without ever waiting for it to draw.
+
+    Sends ("trial", settings) whenever they change, ("scene", scene) about 30 times a second and
+    finally ("done", summary, error).
+
+    Args:
+        recorder: Function with the signature of cadmouse.recorder.record().
+        stop: Event that ends the trial when set.
+        messages: Bounded queue read by the dashboard.
+        commands: Queue of Trial.command() argument tuples.
+    """
+    _follow_dashboard(stop)
+    settings = None
+    sent_at = 0.0
+
+    def report(trial):
+        nonlocal settings
+        current = _describe_settings(trial)
+        if current != settings:
+            settings = current
+            messages.put(("trial", current))
+
+    def on_frame(trial):
+        nonlocal sent_at
+        report(trial)
+        if time.monotonic() - sent_at >= SCENE_SECONDS:
+            try:
+                messages.put_nowait(("scene", describe_scene(trial)))
+            except queue.Full:
+                pass
+            sent_at = time.monotonic()
+
+    summary = error = None
+    try:
+        _, summary = run_trial(
+            on_frame, commands=lambda: _pending(commands), on_ready=report, stop=stop, recorder=recorder
+        )
+    except Exception as failure:  # reported to the dashboard instead of dying silently
+        error = str(failure)
+    messages.put(("done", summary, error))
 
 
 def _pending(commands):
@@ -43,19 +121,7 @@ def run_recording(recorder, path, duration, stop, messages, commands=None, round
         commands: Queue of Session.command() names for a guided session.
         rounds: Run a guided limit session with this many rounds instead of a plain recording.
     """
-    if threading.current_thread() is threading.main_thread():
-        # Ctrl+C reaches every process of the terminal. The dashboard stops the recording through the
-        # event instead, so that the device is not interrupted while returning to normal mode.
-        signal.signal(signal.SIGINT, signal.SIG_IGN)
-    parent = multiprocessing.parent_process()
-    if parent is not None:
-        # Without this, a killed dashboard would leave an open-ended recording running.
-        def stop_with_parent():
-            parent.join()
-            stop.set()
-
-        threading.Thread(target=stop_with_parent, daemon=True).start()
-
+    _follow_dashboard(stop)
     batch = []
     frames = lost = 0
     previous = None

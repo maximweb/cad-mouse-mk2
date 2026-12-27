@@ -9,9 +9,9 @@ import threading
 import time
 
 from cadmouse import limits
-from cadmouse.recorder import manifest_path_for, record_to_csv
+from cadmouse.recorder import manifest_path_for, record, record_to_csv
 
-from .capture_worker import run_recording
+from .capture_worker import run_recording, run_try
 from .limits_view import event_message
 
 # About six seconds at the RP2350 frame rate; the plots only show the recent past.
@@ -26,7 +26,7 @@ def default_path(prefix="capture"):
 
 def _new_state(kind="capture", state="idle", path=None):
     return {"kind": kind, "state": state, "path": path, "frames": 0, "lost": 0, "summary": None, "error": None,
-            "suggestion": None,
+            "suggestion": None, "trial": None, "scene": None, "run": 0,
             "guide": {"move": None, "index": 0, "total": 0, "round": None, "message": "",
                       "reviewing": False, "complete": False}}
 
@@ -37,11 +37,13 @@ class CaptureSession:
     The serial worker releases its port for the duration of a recording and reconnects afterwards.
     """
 
-    def __init__(self, controller, recorder=record_to_csv, context=None):
+    def __init__(self, controller, recorder=record_to_csv, context=None, live_recorder=record):
         # "spawn" starts a clean interpreter, without the dashboard's threads and open handles.
         self._context = context or multiprocessing.get_context("spawn")
         self._controller = controller
         self._recorder = recorder
+        self._live_recorder = live_recorder
+        self._runs = 0
         self._lock = threading.Lock()
         self._frames = deque(maxlen=BUFFER_FRAMES)
         self._stop = None
@@ -78,11 +80,28 @@ class CaptureSession:
             raise ValueError(f"Rounds must be a whole number of at least {limits.ROUNDS}")
         self._start("limits", path, None, int(rounds))
 
+    def start_try(self):
+        """Start trying powers live; nothing is written to a file or saved on the device.
+
+        Raises:
+            RuntimeError: A recording is already running.
+        """
+        with self._lock:
+            if self._running():
+                raise RuntimeError("A recording is already running")
+            self._begin("try", None, None, None)
+
     def command(self, name):
-        """Send "redo", "skip" or "finish" to a running limit session."""
+        """Send a command to a running limit session ("redo", ...) or trial (("set", ...), ...)."""
         with self._lock:
             if self._running() and self._commands is not None:
                 self._commands.put(name)
+
+    def live(self):
+        """Return the latest scene of a trial; cheap enough to ask for many times a second."""
+        with self._lock:
+            running = self._state["kind"] == "try" and self._state["state"] in ("starting", "recording", "stopping")
+            return {"running": running, "scene": self._state["scene"]}
 
     def _start(self, kind, path, duration, rounds):
         path = Path(path).expanduser() if path else default_path(kind)
@@ -96,13 +115,20 @@ class CaptureSession:
         with self._lock:
             if self._running():
                 raise RuntimeError("A recording is already running")
-            self._frames.clear()
-            self._stop = self._context.Event()
-            self._state = _new_state(kind, "starting", path)
-            self._commands = self._context.Queue() if rounds is not None else None
-            self._started = None
-            self._thread = threading.Thread(target=self._run, args=(path, duration, rounds), name="cadmouse-capture")
-            self._thread.start()
+            self._begin(kind, path, duration, rounds)
+
+    def _begin(self, kind, path, duration, rounds):
+        """Start the background thread; the caller holds the lock."""
+        self._frames.clear()
+        self._stop = self._context.Event()
+        self._runs += 1
+        self._state = {**_new_state(kind, "starting", path), "run": self._runs}
+        self._commands = self._context.Queue() if kind != "capture" else None
+        self._started = None
+        self._thread = threading.Thread(
+            target=self._run, args=(kind, path, duration, rounds), name="cadmouse-capture"
+        )
+        self._thread.start()
 
     def _running(self):
         return self._thread is not None and self._thread.is_alive()
@@ -128,6 +154,7 @@ class CaptureSession:
             state["recent"] = list(self._frames)
             state["elapsed_s"] = time.monotonic() - self._started if self._started else 0.0
         path = state["path"]
+        state.pop("scene")
         state["bytes"] = path.stat().st_size if path and path.exists() else 0
         return state
 
@@ -160,13 +187,22 @@ class CaptureSession:
                 guide["index"] = event["index"]
                 guide["complete"] = False
 
-    def _record(self, path, duration, rounds):
+    def _on_live(self, kind, value):
+        with self._lock:
+            self._state[kind] = value
+            if self._state["state"] == "starting":
+                self._state["state"] = "recording"
+
+    def _record(self, kind, path, duration, rounds):
         """Start the recording process and collect its messages until it has finished."""
         messages = self._context.Queue(maxsize=100)
-        process = self._context.Process(
-            target=run_recording,
-            args=(self._recorder, path, duration, self._stop, messages, self._commands, rounds),
-        )
+        if kind == "try":
+            target, args = run_try, (self._live_recorder, self._stop, messages, self._commands)
+        else:
+            target, args = run_recording, (
+                self._recorder, path, duration, self._stop, messages, self._commands, rounds
+            )
+        process = self._context.Process(target=target, args=args)
         process.start()
         try:
             while True:
@@ -182,6 +218,9 @@ class CaptureSession:
                 if message[0] == "frames":
                     self._on_frames(*message[1:])
                     continue
+                if message[0] in ("trial", "scene"):
+                    self._on_live(*message)
+                    continue
                 if message[0] == "event":
                     self._on_event(message[1])
                     continue
@@ -192,11 +231,11 @@ class CaptureSession:
         finally:
             process.join()
 
-    def _run(self, path, duration, rounds):
+    def _run(self, kind, path, duration, rounds):
         summary = error = port = suggestion = None
         try:
             port = self._controller.call("suspend")
-            summary = self._record(path, duration, rounds)
+            summary = self._record(kind, path, duration, rounds)
         except Exception as failure:  # shown in the dashboard; a thread must not die silently
             error = str(failure)
         try:
