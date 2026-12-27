@@ -12,6 +12,8 @@ from plotly.subplots import make_subplots
 from werkzeug.serving import WSGIRequestHandler
 
 from cadmouse.settings import PARAMETER_TYPES
+from .capture_session import CaptureSession
+from .capture_view import capture_figure, capture_section, capture_status
 from .controller import DeviceController, MAX_POLL_INTERVAL_SECONDS, MIN_POLL_INTERVAL_SECONDS
 
 
@@ -536,9 +538,10 @@ def live_values(latest, latest_at):
     ]
 
 
-def create_app(controller=None):
-    """Create the local dashboard around a single serial worker."""
+def create_app(controller=None, capture=None):
+    """Create the local dashboard around a single serial worker and capture session."""
     controller = controller or DeviceController()
+    capture = capture or CaptureSession(controller)
     app = Dash(__name__, title="CAD Mouse MK2")
     groups = ("LED", "Motion and filtering", "Power")
     fields = []
@@ -601,9 +604,8 @@ def create_app(controller=None):
                         ),
                         dcc.ConfirmDialog(
                             id="confirm-auto-connect",
-                            message="Probe USB serial ports and connect to a unique match? "
-                                    "This can affect unrelated devices.",
                         ),
+                        dcc.Store(id="discovered-port"),
                         html.Div(id="probe-status", className="probe-status"),
                         html.Div([
                             dcc.Dropdown(
@@ -699,6 +701,7 @@ def create_app(controller=None):
                 }),
             dcc.Interval(id="display-tick", interval=1000),
         ]),
+        capture_section(),
     ], id="dashboard", className="theme-auto")
 
     @app.callback(
@@ -794,19 +797,33 @@ def create_app(controller=None):
         return True
 
     @app.callback(
-        Output("confirm-auto-connect", "displayed"), Input("auto-connect", "n_clicks"),
+        Output("discovered-port", "data"),
+        Output("confirm-auto-connect", "displayed"), Output("confirm-auto-connect", "message"),
+        Output("probe-status", "children", allow_duplicate=True),
+        Input("auto-connect", "n_clicks"),
         prevent_initial_call=True,
     )
-    def confirm_auto_connect(_clicks):
-        return True
+    def discover(clicks):
+        """Connect directly when the device is identified; otherwise ask before probing broadly."""
+        try:
+            found = controller.call("discover")
+        except (RuntimeError, OSError) as error:
+            return no_update, False, no_update, f"Error: {error}"
+        if found["port"]:
+            # The click count makes a repeated discovery of the same port a new value.
+            return {"port": found["port"], "click": clicks}, False, no_update, f"Identified {found['port']}."
+        message = (f"The device could not be identified: {found['reason']}\n\n"
+                   "Probe all USB serial ports and connect to a unique match? This can affect unrelated devices.")
+        return no_update, True, message, no_update
 
     @app.callback(
         Output("port", "options"), Output("probe-status", "children"),
         Input("refresh-ports", "n_clicks"), Input("confirm-probe", "submit_n_clicks"),
         Input("confirm-auto-connect", "submit_n_clicks"),
+        Input("discovered-port", "data"),
         prevent_initial_call=True,
     )
-    def refresh_ports(_refresh, _probe, _auto_connect):
+    def refresh_ports(_refresh, _probe, _auto_connect, _discovered):
         try:
             if ctx.triggered_id == "confirm-probe":
                 results = controller.call("probe")
@@ -832,6 +849,7 @@ def create_app(controller=None):
         Input("confirm-calibration", "submit_n_clicks"), Input("confirm-maintenance", "submit_n_clicks"),
         Input("monitor-start", "n_clicks"), Input("monitor-stop", "n_clicks"),
         Input("upload-settings", "contents"), Input("download-settings", "n_clicks"),
+        Input("discovered-port", "data"),
         State("port", "value"), State("maintenance-action", "value"),
         State("interval", "value"), State("window", "value"),
         State("loaded-settings", "data"),
@@ -840,7 +858,7 @@ def create_app(controller=None):
         prevent_initial_call=True,
     )
     def action(_connect, _disconnect, _auto_connect, _read, _apply, _status, _data, _calibrate,
-               _maintenance, _start, _stop, upload, _download, port, maintenance,
+               _maintenance, _start, _stop, upload, _download, discovered, port, maintenance,
                interval, window, loaded, ids, values):
         trigger = ctx.triggered_id
         connection_succeeded = False
@@ -850,14 +868,15 @@ def create_app(controller=None):
             setting_values = {
                 name: setting_value_from_control(name, value) for name, value in form_values.items()
             }
-            if trigger == "connect":
-                result = controller.call("connect", port)
+            if trigger in ("connect", "discovered-port"):
+                target = port if trigger == "connect" else discovered["port"]
+                result = controller.call("connect", target)
                 connection_succeeded = True
-                connection_port = port
+                connection_port = target
                 settings = controller.call("settings")
                 return (f"{result}\nSettings loaded.", settings, [
                     setting_value_to_control(item["name"], settings.get(item["name"])) for item in ids
-                ], no_update, no_update)
+                ], no_update, no_update if trigger == "connect" else target)
             if trigger == "confirm-auto-connect":
                 result = controller.call("auto-connect")
                 connection_succeeded = True
@@ -931,9 +950,9 @@ def create_app(controller=None):
         except (RuntimeError, ValueError, OSError, TypeError, binascii.Error) as error:
             if connection_succeeded:
                 status = f"Connected to {connection_port}, but settings could not be read: {error}"
-                port_value = connection_port if trigger == "confirm-auto-connect" else no_update
+                port_value = connection_port if trigger != "connect" else no_update
                 return status, None, [None] * len(ids), no_update, port_value
-            if trigger == "connect" and controller.snapshot()["port"] is None:
+            if trigger in ("connect", "discovered-port") and controller.snapshot()["port"] is None:
                 return f"Error: {error}", None, [None] * len(ids), no_update, no_update
             return (f"Error: {error}", None if trigger == "apply-settings" else no_update,
                     [no_update] * len(ids), no_update, no_update)
@@ -961,16 +980,48 @@ def create_app(controller=None):
             state["port"] is None, {"display": "none"} if state["port"] is None else {},
         )
 
+    @app.callback(
+        Output("capture-message", "children"),
+        Input("capture-start", "n_clicks"), Input("capture-stop", "n_clicks"),
+        State("capture-path", "value"), State("capture-limit", "value"),
+        prevent_initial_call=True,
+    )
+    def control_capture(_start, _stop, path, limit):
+        try:
+            if ctx.triggered_id == "capture-stop":
+                capture.stop()
+                return "Stopping."
+            capture.start(path, limit)
+            return "Starting; the device reboots first."
+        except (RuntimeError, ValueError, OSError) as error:
+            return f"Error: {error}"
+
+    @app.callback(
+        Output("capture-status", "children"), Output("capture-graph", "figure"),
+        Output("capture-start", "disabled"), Output("capture-stop", "disabled"),
+        Input("capture-tick", "n_intervals"), Input("resolved-theme", "data"),
+    )
+    def display_capture(_tick, resolved_theme):
+        state = capture.snapshot()
+        running = state["state"] in ("starting", "recording", "stopping")
+        # An idle or finished plot stays as it is, so it can be zoomed without being redrawn.
+        redraw = running or ctx.triggered_id != "capture-tick"
+        figure = capture_figure(state["recent"], resolved_theme) if redraw else no_update
+        return capture_status(state), figure, running, state["state"] not in ("starting", "recording")
+
     return app
 
 
 def main():
     """Run the dashboard on localhost and close its serial worker on exit."""
     controller = DeviceController()
+    capture = CaptureSession(controller)
     try:
-        create_app(controller).run(host="127.0.0.1", port=8050, debug=False,
+        create_app(controller, capture).run(host="127.0.0.1", port=8050, debug=False,
                                    request_handler=DashboardRequestHandler)
     finally:
+        # The recording hands the port back to the controller, so it has to end first.
+        capture.close()
         controller.close()
 
 

@@ -24,6 +24,16 @@ is not designed for remote access or multi-user deployment. A single server
 process owns one device session shared by its browser tabs; do not run multiple
 workers against the same port.
 
+## Extended capture
+
+The **Extended capture** section records every filter sample over HID into a CSV file with a JSON
+description next to it. Start and stop it with the buttons; a time limit is optional. The device
+reboots into capture mode and back, so the pointer does not work meanwhile, and a vendor driver that
+holds the device must be off. The settings port is released during the recording and reconnected
+afterwards. Plots show the last five seconds, about four times a second. Reading and writing run in a separate
+process, so drawing them does not affect the file.
+A recording grows by roughly 17 MB per minute. Stop the recording before stopping the server.
+
 ## Use
 
 Choose a theme with the Auto, Light, or Dark icon button in the top-right;
@@ -32,9 +42,10 @@ light/dark preference. RGB LED settings use the native color picker; settings
 files and the device protocol continue to use six-digit `RRGGBB` values.
 
 1. Select **Refresh ports**, choose the settings CDC port, and connect.
-   Listing does not open ports. Alternatively, **Auto-connect** asks for
-   confirmation, probes USB serial ports, and connects if exactly one
-   compatible port responds. If none or multiple respond, or the probe does not
+   Listing does not open ports. Alternatively, **Auto-connect** identifies the device
+   by its `Settings CLI` interface name (or by one handshake with a single two-port
+   device) and connects right away. Only if that fails does it ask for confirmation,
+   probe all USB serial ports, and connect if exactly one compatible port responds. If none or multiple respond, or the probe does not
    finish, select a port manually. **Probe USB ports** lists results without
    connecting. Both probes can reset or otherwise affect unrelated devices;
    disconnect first. Nonresponsive or busy ports cannot be identified, and

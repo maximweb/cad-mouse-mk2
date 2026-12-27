@@ -8,7 +8,7 @@ import threading
 import time
 
 from cadmouse import DeviceSession, list_candidate_ports, probe_ports
-from cadmouse.discovery import usb_ports
+from cadmouse.discovery import identify_device_ports, usb_ports
 from cadmouse.transport import ProtocolError, serial
 
 
@@ -22,6 +22,7 @@ class DeviceController:
     def __init__(self, session_factory=DeviceSession):
         self._session_factory = session_factory
         self._session = None
+        self._suspended = False
         self._commands = queue.Queue()
         self._lock = threading.Lock()
         self._status = "Disconnected"
@@ -105,10 +106,32 @@ class DeviceController:
     def _execute(self, operation, *args):
         if operation == "ports":
             return list_candidate_ports()
+        if operation == "suspend":
+            port = self._port
+            self._disconnect()
+            self._suspended = True
+            with self._lock:
+                self._status = "Recording: settings port released"
+            return port
+        if operation == "resume":
+            self._suspended = False
+            self._disconnect()
+            return self._execute("connect", args[0]) if args[0] else "Disconnected"
+        # Settings traffic during a capture could stall the device.
+        if self._suspended and operation not in ("disconnect", "shutdown"):
+            raise RuntimeError("A recording is running; stop it first.")
         if operation == "probe":
             if self._session is not None:
                 raise RuntimeError("Disconnect before probing ports.")
             return probe_ports()
+        if operation == "discover":
+            if self._session is not None:
+                raise RuntimeError("Disconnect before auto-connecting.")
+            # Opens no port when the interface name is known, otherwise only that one device's port.
+            try:
+                return {"port": identify_device_ports()[1], "reason": None}
+            except RuntimeError as error:
+                return {"port": None, "reason": str(error)}
         if operation == "auto-connect":
             if self._session is not None:
                 raise RuntimeError("Disconnect before auto-connecting.")

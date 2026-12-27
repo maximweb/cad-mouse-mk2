@@ -1,6 +1,7 @@
 import json
 import threading
 from datetime import datetime, timedelta
+from unittest.mock import MagicMock
 
 from plotly.utils import PlotlyJSONEncoder
 import pytest
@@ -670,3 +671,21 @@ def test_poll_reports_no_data_without_inventing_values(controller):
     state = controller.snapshot()
     assert "NO_DATA" in state["errors"]["sensor"]
     assert state["latest"] == {}
+
+
+@pytest.mark.parametrize("outcome, expected", [
+    (("primary", "settings"), {"port": "settings", "reason": None}),
+    (RuntimeError("two devices"), {"port": None, "reason": "two devices"}),
+])
+def test_discovery_identifies_the_port_or_explains_why_not(controller, monkeypatch, outcome, expected):
+    def identify():
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    probe = MagicMock()
+    monkeypatch.setattr("cadmouse_gui.controller.identify_device_ports", identify)
+    monkeypatch.setattr("cadmouse_gui.controller.probe_ports", probe)
+
+    assert controller.call("discover") == expected
+    probe.assert_not_called()

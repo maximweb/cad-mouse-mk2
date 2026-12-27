@@ -1,6 +1,11 @@
 """Record the HID capture stream: switch modes, read frames and summarize their timing."""
 
+from collections import Counter
+import csv
+from datetime import datetime, timezone
+import json
 import logging
+from pathlib import Path
 import time
 
 from serial.tools import list_ports
@@ -123,24 +128,33 @@ def open_capture_device(identity, hid_module, timeout=15):
         time.sleep(0.25)
 
 
-def _percentile(ordered, fraction):
-    return ordered[min(len(ordered) - 1, int(fraction * len(ordered)))] if ordered else None
+def _percentile(histogram, fraction):
+    """Return the value at a fraction of a {value: count} histogram, or None when empty."""
+    total = sum(histogram.values())
+    remaining = min(total - 1, int(fraction * total))
+    for value in sorted(histogram):
+        remaining -= histogram[value]
+        if remaining < 0:
+            return value
+    return None
 
 
-def read_frames(device, duration, on_frame, clock=time.monotonic):
-    """Read capture frames for a fixed time.
+def read_frames(device, duration, on_frame, clock=time.monotonic, stop=None):
+    """Read capture frames until the time is up, a stop is requested or the stream ends.
 
     Args:
         device: Open hidapi device.
-        duration: Seconds to record after the warm-up.
+        duration: Seconds to record after the warm-up, or None for no limit.
         on_frame: Called with each decoded frame; its timestamp_us is already unwrapped.
         clock: Monotonic time source in seconds.
+        stop: Optional threading.Event that ends the recording when set.
 
     Returns:
-        A summary dictionary. ``end`` is "duration", "silence", "read_error" or "interrupted".
+        A summary dictionary. ``end`` is "duration", "stopped", "silence", "read_error" or "interrupted".
     """
     frames = lost = skipped = overflows = invalid = 0
-    intervals = []
+    # A histogram keeps memory flat in open-ended recordings.
+    intervals = Counter()
     previous = first_timestamp = None
     offset = last_raw_timestamp = 0
     end = "duration"
@@ -149,7 +163,10 @@ def read_frames(device, duration, on_frame, clock=time.monotonic):
     try:
         while True:
             now = clock()
-            if now - start >= WARMUP_S + duration:
+            if stop is not None and stop.is_set():
+                end = "stopped"
+                break
+            if duration is not None and now - start >= WARMUP_S + duration:
                 break
             if now - last_frame_at >= SILENCE_LIMIT_S:
                 end = "silence"
@@ -178,7 +195,7 @@ def read_frames(device, duration, on_frame, clock=time.monotonic):
             else:
                 lost += capture.lost_frames([previous["counter"], frame["counter"]])
                 skipped += capture.skipped_samples([previous["seq"], frame["seq"]])
-                intervals.append(frame["timestamp_us"] - previous["timestamp_us"])
+                intervals[frame["timestamp_us"] - previous["timestamp_us"]] += 1
             overflows += bool(frame["flags"] & capture.FLAG_OVERFLOW)
             frames += 1
             previous = frame
@@ -192,16 +209,15 @@ def read_frames(device, duration, on_frame, clock=time.monotonic):
         longest_silence = max(longest_silence, clock() - last_frame_at)
 
     span_s = (previous["timestamp_us"] - first_timestamp) / 1e6 if frames > 1 else 0.0
-    ordered = sorted(intervals)
     milliseconds = lambda value: None if value is None else round(value / 1000, 3)
     return {
         "end": end,
         "frames": frames,
         "duration_s": round(span_s, 3),
         "rate_hz": round((frames - 1) / span_s, 1) if span_s else 0.0,
-        "interval_ms_median": milliseconds(_percentile(ordered, 0.5)),
-        "interval_ms_p95": milliseconds(_percentile(ordered, 0.95)),
-        "interval_ms_max": milliseconds(ordered[-1] if ordered else None),
+        "interval_ms_median": milliseconds(_percentile(intervals, 0.5)),
+        "interval_ms_p95": milliseconds(_percentile(intervals, 0.95)),
+        "interval_ms_max": milliseconds(max(intervals, default=None)),
         "longest_silence_s": round(longest_silence, 3),
         "lost_frames": lost,
         "overflow_frames": overflows,
@@ -210,15 +226,16 @@ def read_frames(device, duration, on_frame, clock=time.monotonic):
     }
 
 
-def record(duration, on_frame, port=None, serial_number=None, hid_module=None):
+def record(duration, on_frame, port=None, serial_number=None, hid_module=None, stop=None):
     """Record the capture stream and leave the device in normal mode afterwards.
 
     Args:
-        duration: Seconds to record.
+        duration: Seconds to record, or None until stopped.
         on_frame: Called with each decoded frame.
         port: Settings CLI port; found automatically when omitted.
         serial_number: USB serial number to select one of several devices.
         hid_module: Replacement for the hidapi module.
+        stop: Optional threading.Event that ends the recording when set.
 
     Returns:
         The summary of read_frames() plus ``returned_to_normal`` and ``device``, the context
@@ -232,7 +249,7 @@ def record(duration, on_frame, port=None, serial_number=None, hid_module=None):
     try:
         device = open_capture_device(identity, hid_module)
         try:
-            summary = read_frames(device, duration, on_frame)
+            summary = read_frames(device, duration, on_frame, stop=stop)
         finally:
             device.close()
     finally:
@@ -241,3 +258,70 @@ def record(duration, on_frame, port=None, serial_number=None, hid_module=None):
     summary["returned_to_normal"] = returned
     summary["device"] = context
     return summary
+
+
+CSV_COLUMNS = (
+    "counter", "seq", "timestamp_us", "flags",
+    *capture.RAW_NAMES, *capture.POSE_NAMES, *capture.OUTPUT_NAMES,
+)
+
+
+def manifest_path_for(csv_path):
+    """Return the description file belonging to a recording.
+
+    Raises:
+        ValueError: The recording path would be overwritten by its own description.
+    """
+    csv_path = Path(csv_path)
+    manifest_path = csv_path.with_suffix(".json")
+    if manifest_path == csv_path:
+        raise ValueError("the recording must not end in .json, which is used for its description")
+    return manifest_path
+
+
+def record_to_csv(path, duration=None, port=None, serial_number=None, stop=None, on_frame=None):
+    """Record into a CSV file and describe the run in a JSON file next to it.
+
+    Args:
+        path: CSV file to write; missing folders are created.
+        duration: Seconds to record, or None until stopped or interrupted.
+        port: Settings CLI port; found automatically when omitted.
+        serial_number: USB serial number to select one of several devices.
+        stop: Optional threading.Event that ends the recording when set.
+        on_frame: Optional callback that also receives each decoded frame.
+
+    Returns:
+        The summary of record() without ``device``, plus ``manifest``.
+
+    Raises:
+        CaptureError: The capture stream could not be opened.
+        ValueError: The path ends in .json.
+    """
+    path = Path(path)
+    manifest_path = manifest_path_for(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(CSV_COLUMNS)
+
+        def write(frame):
+            writer.writerow([
+                frame["counter"], frame["seq"], frame["timestamp_us"], frame["flags"],
+                *frame["raw_mT"], *frame["pose"], *frame["output"],
+            ])
+            if on_frame is not None:
+                on_frame(frame)
+
+        started = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        summary = record(duration, write, port=port, serial_number=serial_number, stop=stop)
+
+    # No USB identity or port names here: recordings may be shared.
+    manifest = {
+        "recorded_at": started,
+        "csv": path.name,
+        "columns": list(CSV_COLUMNS),
+        "device": summary.pop("device"),
+        "summary": summary,
+    }
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    return {**summary, "manifest": str(manifest_path)}

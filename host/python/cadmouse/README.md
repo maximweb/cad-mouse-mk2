@@ -43,6 +43,7 @@ python tools/serial_settings.py maintenance factory-reset --confirm
 Needs the extra dependency: `python -m pip install -e "host/python/cadmouse[capture]"`.
 
 ```sh
+cadmouse capture record --out run.csv              # until Ctrl+C
 cadmouse capture record --seconds 60 --out run.csv
 ```
 

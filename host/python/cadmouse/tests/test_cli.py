@@ -141,29 +141,20 @@ def test_warnings_are_logged_by_default_without_color_when_captured(monkeypatch,
     assert "\x1b[" not in error_output
 
 
-def test_capture_record_writes_frames_and_prints_the_summary(monkeypatch, capsys, tmp_path):
-    def fake_record(duration, on_frame, port, serial_number):
-        on_frame({
-            "counter": 1, "seq": 2, "timestamp_us": 3, "flags": 0,
-            "raw_mT": [0.5] * 9, "pose": [1.0] * 6, "output": [0.0] * 6,
-        })
-        return {"frames": 1, "end": "duration", "device": {"settings": {"LED_BRIGHTNESS": 40}}}
+def test_capture_record_passes_the_optional_limit_and_prints_the_summary(monkeypatch, capsys, tmp_path):
+    calls = []
 
-    monkeypatch.setattr(cli, "record", fake_record)
-    target = tmp_path / "missing" / "nested" / "run.csv"
+    def fake_record_to_csv(path, duration, port, serial_number):
+        calls.append((path, duration))
+        return {"frames": 1, "end": "duration"}
 
-    assert cli.main(["capture", "record", "--seconds", "1", "--out", str(target), "--json"]) == 0
+    monkeypatch.setattr(cli, "record_to_csv", fake_record_to_csv)
+    target = tmp_path / "run.csv"
 
-    manifest_path = target.with_name("run.json")
-    assert json.loads(capsys.readouterr().out) == {
-        "ok": True,
-        "data": {"frames": 1, "end": "duration", "manifest": str(manifest_path)},
-    }
-    manifest = json.loads(manifest_path.read_text())
-    assert manifest["device"] == {"settings": {"LED_BRIGHTNESS": 40}}
-    assert manifest["summary"] == {"frames": 1, "end": "duration"}
-    assert manifest["csv"] == "run.csv"
-    assert cli.main(["capture", "record", "--out", str(manifest_path)]) == 2
-    header, row = target.read_text().splitlines()
-    assert len(header.split(",")) == len(row.split(",")) == 25
+    assert cli.main(["capture", "record", "--out", str(target), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"ok": True, "data": {"frames": 1, "end": "duration"}}
+    assert cli.main(["capture", "record", "--seconds", "2", "--out", str(target)]) == 0
+    assert calls == [(target, None), (target, 2.0)]
     assert cli.main(["capture", "record"]) == 2
+    assert cli.main(["capture", "record", "--out", str(tmp_path / "run.json")]) == 1
+    assert len(calls) == 2

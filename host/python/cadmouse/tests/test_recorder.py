@@ -1,3 +1,5 @@
+import json
+import threading
 from unittest.mock import MagicMock
 
 import pytest
@@ -128,3 +130,42 @@ def test_context_is_read_before_the_device_enters_capture_mode(monkeypatch):
     assert identity == (1, 2, "serial")
     assert context["settings"] == {"LED_BRIGHTNESS": 40}
     assert sent == ["GET_CAPTURE_STATUS", "HELLO", "GET_CALIBRATION_DATA", "ENTER_CAPTURE_MODE"]
+
+
+def test_open_ended_recording_ends_when_stopped():
+    clock = Clock()
+    stop = threading.Event()
+    reports = [report(index, index * 100_000) for index in range(20)]
+
+    def stop_after_three(frame):
+        if frame["counter"] == 7:
+            stop.set()
+
+    summary = recorder.read_frames(Device(clock, reports), None, stop_after_three, clock, stop)
+
+    assert summary["end"] == "stopped"
+    assert summary["frames"] == 4
+    assert summary["interval_ms_median"] == summary["interval_ms_max"] == 100.0
+
+
+def test_record_to_csv_writes_rows_and_a_description(monkeypatch, tmp_path):
+    def fake_record(duration, on_frame, **kwargs):
+        on_frame({
+            "counter": 1, "seq": 2, "timestamp_us": 3, "flags": 0,
+            "raw_mT": [0.5] * 9, "pose": [1.0] * 6, "output": [0.0] * 6,
+        })
+        return {"frames": 1, "device": {"settings": {"LED_BRIGHTNESS": 40}}}
+
+    monkeypatch.setattr(recorder, "record", fake_record)
+    target = tmp_path / "missing" / "nested" / "run.csv"
+    seen = []
+
+    summary = recorder.record_to_csv(target, on_frame=seen.append)
+
+    manifest = json.loads(target.with_name("run.json").read_text())
+    header, row = target.read_text().splitlines()
+    assert len(header.split(",")) == len(row.split(",")) == len(recorder.CSV_COLUMNS) == 25
+    assert summary == {"frames": 1, "manifest": str(target.with_name("run.json"))}
+    assert manifest["device"] == {"settings": {"LED_BRIGHTNESS": 40}}
+    assert manifest["summary"] == {"frames": 1}
+    assert len(seen) == 1

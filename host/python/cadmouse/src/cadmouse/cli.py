@@ -1,10 +1,8 @@
 """Command-line interface; the only module that prints."""
 
 import argparse
-import csv
 import json
 import logging
-from datetime import datetime, timezone
 from pathlib import Path
 import sys
 
@@ -15,7 +13,6 @@ except ImportError as error:
     raise SystemExit(f"Missing dependency ({error.name}); run: python -m pip install -e host/python/cadmouse") from error
 
 from .discovery import connect_settings_port, list_candidate_ports, probe_ports, usb_ports
-from .capture import OUTPUT_NAMES, POSE_NAMES, RAW_NAMES
 from .maintenance import maintenance_request
 from .settings import (
     PARAMETER_TYPES,
@@ -27,7 +24,7 @@ from .settings import (
     verify_set_response,
     write_snapshot,
 )
-from .recorder import record
+from .recorder import manifest_path_for, record_to_csv
 from .transport import ProtocolError, exchange
 
 logger = logging.getLogger(__name__)
@@ -80,7 +77,7 @@ def main(argv=None):
         "capture", parents=[json_option], help="Record the one-shot HID capture stream, or switch and query the mode"
     )
     capture_command.add_argument("action", choices=("status", "enter", "exit", "record"))
-    capture_command.add_argument("--seconds", type=float, default=60, help="Recording length for 'record' (default: 60)")
+    capture_command.add_argument("--seconds", type=float, help="Time limit for 'record' (default: until Ctrl+C)")
     capture_command.add_argument("--out", type=Path, help="CSV file written by 'record'")
     args = parser.parse_args(argv)
 
@@ -167,39 +164,14 @@ def record_csv(args):
     """Record the capture stream into a CSV file and return the summary."""
     if args.out is None:
         raise UsageError("capture record requires --out FILE")
-    if args.seconds <= 0:
+    if args.seconds is not None and args.seconds <= 0:
         raise UsageError("--seconds must be positive")
-    manifest_path = args.out.with_suffix(".json")
-    if manifest_path == args.out:
-        raise UsageError("--out must not end in .json, which is used for the recording's description")
-    columns = ("counter", "seq", "timestamp_us", "flags", *RAW_NAMES, *POSE_NAMES, *OUTPUT_NAMES)
+    manifest_path_for(args.out)
     if not args.out.parent.is_dir():
         sys.stderr.write(f"Creating folder {args.out.parent}\n")
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-    with open(args.out, "w", newline="", encoding="utf-8") as handle:
-        writer = csv.writer(handle)
-        writer.writerow(columns)
-
-        def write(frame):
-            writer.writerow([
-                frame["counter"], frame["seq"], frame["timestamp_us"], frame["flags"],
-                *frame["raw_mT"], *frame["pose"], *frame["output"],
-            ])
-
-        sys.stderr.write(f"Recording {args.seconds:g} s to {args.out}; Ctrl+C stops early.\n")
-        started = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        summary = record(args.seconds, write, port=args.port, serial_number=args.serial_number)
-
-    # No USB identity or port names here: recordings may be shared.
-    manifest = {
-        "recorded_at": started,
-        "csv": args.out.name,
-        "columns": list(columns),
-        "device": summary.pop("device"),
-        "summary": summary,
-    }
-    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    summary = {**summary, "manifest": str(manifest_path)}
+    limit = "until Ctrl+C" if args.seconds is None else f"for {args.seconds:g} s; Ctrl+C stops early"
+    sys.stderr.write(f"Recording to {args.out} {limit}.\n")
+    summary = record_to_csv(args.out, args.seconds, port=args.port, serial_number=args.serial_number)
     return summary, "\n".join(f"{name}={value}" for name, value in summary.items())
 
 
