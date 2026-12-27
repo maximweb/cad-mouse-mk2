@@ -96,3 +96,36 @@ def test_probe_all_includes_non_usb_ports(monkeypatch, capsys):
     assert probe.call_args.args[0] == ports
     assert cli.main(["ports", "--probe", "--yes"]) == 0
     assert probe.call_args.args[0] == [ports[1]]
+
+
+@pytest.mark.parametrize("argv", [["-v", "get"], ["get", "--verbose"]])
+def test_verbose_logs_to_stderr_and_keeps_json_clean(monkeypatch, capsys, argv):
+    def connect(*args):
+        discovery.logger.debug("looking for the device")
+        raise RuntimeError("nothing found")
+
+    monkeypatch.setattr(cli, "connect_settings_port", connect)
+
+    assert cli.main([*argv, "--json"]) == 1
+    captured = capsys.readouterr()
+    assert "DEBUG" in captured.err and "looking for the device" in captured.err
+    assert json.loads(captured.out)["ok"] is False
+
+    assert cli.main(["get", "--json"]) == 1
+    assert capsys.readouterr().err == ""
+
+
+def test_warnings_are_logged_by_default_without_color_when_captured(monkeypatch, capsys):
+    def connect(*args):
+        discovery.logger.warning("port is busy")
+        discovery.logger.info("not shown")
+        raise RuntimeError("nothing found")
+
+    monkeypatch.setattr(cli, "connect_settings_port", connect)
+    monkeypatch.delenv("FORCE_COLOR", raising=False)
+
+    assert cli.main(["get"]) == 1
+    error_output = capsys.readouterr().err
+    assert "WARNING  test_cli" in error_output and "port is busy" in error_output
+    assert "not shown" not in error_output
+    assert "\x1b[" not in error_output

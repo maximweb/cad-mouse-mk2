@@ -7,7 +7,7 @@ name = "cadmouse"
 version = "0.1.0"
 description = "Host library and CLI for the CAD Mouse MK2 Settings CLI (USB CDC)"
 requires-python = ">=3.9"
-dependencies = ["pyserial"]
+dependencies = ["pyserial", "colorlog>=6"]
 
 [project.optional-dependencies]
 dev = ["pytest"]

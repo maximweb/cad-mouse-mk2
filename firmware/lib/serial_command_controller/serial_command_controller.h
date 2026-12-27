@@ -11,6 +11,24 @@ class DiagnosticSnapshot;
 class HIDController;
 class StateMachine;
 
+/**
+ * CDC interface that advertises itself to hosts as "Settings CLI".
+ *
+ * @note begin() assigns the default interface name and builds the descriptor in one step, so a later
+ * setStringDescriptor() call has no effect. The name is replaced while the descriptor is being built.
+ */
+class SettingsCdc : public Adafruit_USBD_CDC {
+public:
+    uint16_t getInterfaceDescriptor(uint8_t itfnum, uint8_t* buf, uint16_t bufsize) override
+    {
+        // A null buffer only queries the length; each call here would use up a string slot.
+        if (buf) {
+            setStringDescriptor("Settings CLI");
+        }
+        return Adafruit_USBD_CDC::getInterfaceDescriptor(itfnum, buf, bufsize);
+    }
+};
+
 class SerialCommandController {
 public:
     static constexpr uint8_t PROTOCOL_VERSION = 1;
@@ -23,7 +41,7 @@ public:
 private:
     static constexpr size_t COMMAND_BUFFER_SIZE = 96;
 
-    Adafruit_USBD_CDC m_serial;
+    SettingsCdc m_serial;
     StateMachine& m_state_machine;
     DipoleModel& m_dipole_model;
     const DiagnosticSnapshot& m_diagnostics;

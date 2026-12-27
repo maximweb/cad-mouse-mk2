@@ -38,13 +38,31 @@ python tools/serial_settings.py maintenance reset-runtime-defaults
 python tools/serial_settings.py maintenance factory-reset --confirm
 ```
 
-`ports` lists serial-port names and available metadata without opening ports.
+`ports` lists serial-port names and available metadata without opening ports,
+including the USB interface name (`iInterface`). pyserial supplies it on Linux;
+on macOS it is read with `ioreg`, and on Windows with PowerShell. The `ROLE`
+column (`role` in JSON) marks the `settings` port named `Settings CLI` and the
+`upload` port of the same device; it stays empty when no port has that name.
+
+Log messages go to stderr with a timestamp, colored on a terminal (`NO_COLOR`
+turns colors off). Only warnings are shown by default, such as a busy port or the
+`HELLO` fallback. `-v`/`--verbose` lowers the level to debug, which explains how
+the device was found and shows the protocol traffic.
+
+The library only emits standard `logging` records under the `cadmouse` logger;
+applications configure their own handlers.
 `ports --probe` lists USB serial ports reporting a VID and asks `[y/N]` before
 sending `IDENTIFY`; `--yes` skips the prompt, and `--all` includes non-USB
 ports. Probing can affect unrelated devices. Results include per-port status
 such as `busy`, `error`, `timeout`, or `mismatch`. An explicitly selected port
 must answer `IDENTIFY`. Automatic connection without `--port` currently relies
-on fixed USB identity information and a `HELLO` handshake.
+on a USB device exposing a paired CDC interface. It uses the `Settings CLI`
+interface name when available; otherwise, it sends `HELLO` within a unique USB
+CDC pair (only to the higher-numbered interface where the numbers are known).
+Ambiguous matches require an explicit port.
+
+PlatformIO uploads use the same discovery when no upload port is configured. If
+it cannot identify the device, PlatformIO's own port detection takes over.
 
 By default the CLI prints human-readable text. Commands accept `--json`
 before or after the subcommand and print a JSON document on stdout:

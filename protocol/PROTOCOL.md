@@ -6,9 +6,10 @@ The secondary USB CDC interface accepts newline-terminated ASCII commands. The p
 named commands and named runtime keys, with no numeric command, parameter, or status IDs.
 The primary `Serial` CDC interface is reserved for firmware logs and PlatformIO monitoring; the
 secondary interface advertises itself as `Settings CLI` and accepts the commands below. Both CDC
-ports share the USB product name. The settings client verifies the `Settings CLI` interface with a
-read-only `IDENTIFY` handshake; `tools/pio_port.py` retains its existing `HELLO` pairing behavior when
-selecting the other port for PlatformIO upload.
+ports share the USB product name. Host discovery, also used to select the PlatformIO
+upload port, finds the device by that interface name without opening a port. If no port carries the
+name, it sends `HELLO` within a unique two-port USB device. An explicitly selected settings port is
+verified with `IDENTIFY`.
 
 | Request                                             | Response example                                                                                                                 |
 | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |

@@ -2,13 +2,15 @@
 
 import argparse
 import json
+import logging
 from pathlib import Path
 import sys
 
 try:
+    import colorlog
     import serial
 except ImportError as error:
-    raise SystemExit("Install pyserial in the project venv: python -m pip install pyserial") from error
+    raise SystemExit(f"Missing dependency ({error.name}); run: python -m pip install -e host/python/cadmouse") from error
 
 from .discovery import connect_settings_port, list_candidate_ports, probe_ports, usb_ports
 from .maintenance import maintenance_request
@@ -24,6 +26,10 @@ from .settings import (
 )
 from .transport import ProtocolError, exchange
 
+logger = logging.getLogger(__name__)
+
+LOG_FORMAT = "%(log_color)s%(asctime)s.%(msecs)03d %(levelname)-8s%(reset)s %(module)-9s %(message)s"
+
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Manage CAD Mouse MK2 settings over USB CDC.")
@@ -32,6 +38,9 @@ def main(argv=None):
     parser.add_argument("--json", action="store_true", help="Print a machine-readable JSON document on stdout")
     json_option = argparse.ArgumentParser(add_help=False)
     json_option.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+    verbose_help = "Log at debug level: device discovery and protocol traffic (default: warnings only)"
+    parser.add_argument("-v", "--verbose", action="store_true", help=verbose_help)
+    json_option.add_argument("-v", "--verbose", action="store_true", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     commands = parser.add_subparsers(dest="command", required=True)
     ports_command = commands.add_parser("ports", parents=[json_option], help="List serial ports; probing is opt-in")
     ports_command.add_argument(
@@ -65,9 +74,26 @@ def main(argv=None):
     )
     args = parser.parse_args(argv)
 
+    # The stream lets colorlog drop colors for redirected output and honor NO_COLOR.
+    handler = logging.StreamHandler(sys.stderr)
+    handler.setFormatter(colorlog.ColoredFormatter(LOG_FORMAT, datefmt="%Y-%m-%d %H:%M:%S", stream=sys.stderr))
+    package_logger = logging.getLogger(__package__)
+    previous_level = package_logger.level
+    package_logger.addHandler(handler)
+    package_logger.setLevel(logging.DEBUG if args.verbose else logging.WARNING)
+    try:
+        return report(args)
+    finally:
+        package_logger.removeHandler(handler)
+        package_logger.setLevel(previous_level)
+
+
+def report(args):
+    """Run the parsed command, print its outcome and return the exit code."""
     try:
         data, text = run_command(args)
     except (RuntimeError, ValueError, OSError, ProtocolError, TimeoutError, serial.SerialException) as error:
+        logger.debug("command failed", exc_info=True)
         if args.json:
             code = (
                 "device_error" if isinstance(error, ProtocolError)
@@ -100,13 +126,20 @@ def format_ports(results, probed):
             f"{result['port']}: {result['status']}" + (f" ({result['detail']})" if result.get("detail") else "")
             for result in results
         ) or "no ports found"
-    rows = [("PORT", "VID:PID", "SERIAL", "DESCRIPTION")]
+    rows = [("PORT", "VID:PID", "SERIAL", "INTERFACE", "ROLE", "DESCRIPTION")]
     for result in results:
         usb_id = f"{result['vid']:04X}:{result['pid']:04X}" if result.get("vid") is not None else "-"
-        rows.append((result["device"], usb_id, result.get("serial_number") or "-", result.get("description") or "-"))
-    widths = [max(len(row[column]) for row in rows) for column in range(3)]
+        rows.append((
+            result["device"],
+            usb_id,
+            result.get("serial_number") or "-",
+            result.get("interface") or "-",
+            result.get("role") or "-",
+            result.get("description") or "-",
+        ))
+    widths = [max(len(row[column]) for row in rows) for column in range(5)]
     return "\n".join(
-        "  ".join(row[column].ljust(widths[column]) for column in range(3)) + "  " + row[3] for row in rows
+        "  ".join(row[column].ljust(widths[column]) for column in range(5)) + "  " + row[5] for row in rows
     )
 
 
@@ -155,7 +188,7 @@ def run_command(args):
             current = fetch_settings(connection)
             assignments, unknown = prepare_patch(patch, current)
             for name in unknown:
-                print(f"warning: ignoring unknown setting {name}", file=sys.stderr)
+                logger.warning("ignoring unknown setting %s", name)
             applied = {}
             for name, expected, wire_value in assignments:
                 response = exchange(connection, f"SET_PARAMETER {name}={wire_value}")

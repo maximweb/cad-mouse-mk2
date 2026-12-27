@@ -1,15 +1,76 @@
 #!/usr/bin/env python3
-"""Select the primary SpaceMouse CDC port for PlatformIO without editing project config."""
+"""Select the primary USB CDC port for PlatformIO uploads."""
 
+import logging
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "host" / "python" / "cadmouse" / "src"))
+scons_import = globals().get("Import")
+if scons_import:
+    scons_import("env")
+    scons_env = globals()["env"]
+    project_root = Path(scons_env.subst("$PROJECT_DIR"))
+else:
+    scons_env = None
+    project_root = Path(__file__).resolve().parents[1]
 
-from cadmouse.discovery import identify_device_ports  # noqa: E402
+LIBRARY_SOURCE = str(project_root / "host" / "python" / "cadmouse" / "src")
+
+
+def identify_ports(serial_number=None):
+    """Run device discovery, importing it late so that a broken import cannot break a build."""
+    # SCons restores sys.path after loading a hook script, so the path has to be added here.
+    if LIBRARY_SOURCE not in sys.path:
+        sys.path.insert(0, LIBRARY_SOURCE)
+    from cadmouse.discovery import identify_device_ports
+
+    return identify_device_ports(serial_number)
+
+
+def configure_upload_port(env, port_selector=None):
+    """Set PlatformIO's upload port if none is configured and the device is identified.
+
+    Returns None and leaves the environment alone otherwise, so PlatformIO detects a port itself.
+    """
+    configured_port = env.subst("$UPLOAD_PORT").strip()
+    if configured_port:
+        print(f"Using explicitly configured upload port: {configured_port}")
+        return configured_port
+
+    try:
+        primary_port, _ = (port_selector or identify_ports)()
+    except (Exception, SystemExit) as error:  # a missing pyserial raises SystemExit
+        print(f"SpaceMouse not identified ({error}); leaving port detection to PlatformIO.")
+        return None
+    env.Replace(UPLOAD_PORT=primary_port)
+    print(f"Auto-selected upload port: {primary_port}")
+    return primary_port
+
+
+def register_upload_hook(env, port_selector=None):
+    """Register port selection immediately before PlatformIO's upload action."""
+
+    def before_upload(**kwargs):
+        print("\n===== [pre-upload hook] START: select upload port =====")
+        # Show how discovery decided, which would otherwise be invisible inside PlatformIO.
+        handler = logging.StreamHandler(sys.stdout)
+        handler.setFormatter(logging.Formatter("%(levelname)s: %(message)s"))
+        logger = logging.getLogger("cadmouse")
+        previous_level = logger.level
+        logger.addHandler(handler)
+        logger.setLevel(logging.INFO)
+        try:
+            configure_upload_port(kwargs["env"], port_selector)
+        finally:
+            logger.removeHandler(handler)
+            logger.setLevel(previous_level)
+            print("===== [pre-upload hook] END =====\n")
+
+    # VerboseAction replaces SCons' echo of the raw function call.
+    env.AddPreAction("upload", env.VerboseAction(before_upload, "Running pre-upload hook"))
 
 
 def find_pio(explicit_path=None):
@@ -38,7 +99,7 @@ def main(argv=None):
     args, pio_args = parser.parse_known_args(argv)
 
     try:
-        primary_port = args.port or identify_device_ports(args.serial_number)[0]
+        primary_port = args.port or identify_ports(args.serial_number)[0]
         if not args.run:
             print(primary_port)
             return 0
@@ -49,5 +110,7 @@ def main(argv=None):
         return 1
 
 
-if __name__ == "__main__":
+if scons_env is not None:
+    register_upload_hook(scons_env)
+elif __name__ == "__main__":
     raise SystemExit(main())

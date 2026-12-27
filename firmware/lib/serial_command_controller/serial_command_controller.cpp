@@ -80,7 +80,6 @@ void SerialCommandController::begin()
     }
 
     m_serial.begin(115200);
-    m_serial.setStringDescriptor("Settings CLI");
 
     if (usb_was_mounted) {
         delay(10);
