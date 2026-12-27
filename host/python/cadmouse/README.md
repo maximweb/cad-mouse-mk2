@@ -76,6 +76,23 @@ differ by more than 30 % is asked again. A rotation whose two directions differ 
 one value for both. In a terminal, `record` and `suggest` offer to apply the result; writing always
 asks first and saves your previous settings next to the session.
 
+## Trying settings
+
+```sh
+cadmouse try
+```
+
+Shows a cube (a triangle on its front, a cross on its top, a circle on its bottom; top yellow, front cyan) that follows the knob, with a bar per axis, and changes the isolation and response
+curve powers while you move (needs the `capture` extra and matching firmware). The device filters
+with the tried values in memory only, so nothing is saved and the pointer does not move; leaving the
+view reboots the device, which discards them. The knob moves the cube the way CAD programs read it,
+as a speed; `m` switches to showing the output as a position, `5`/`6` change the speed and space
+recentres the cube. A side of the frame lights up,
+and `STOP` appears next to the bar, while you push against the edge of the space. `1`/`2` change the isolation,
+`3`/`4` the response curve, `c` compares with the device's values, `r` resets and `q` quits, after
+which it offers to write what you chose. The window needs 80 x 24 characters and a font with braille
+characters.
+
 ## Ports and discovery
 
 `ports` lists serial-port names and available metadata without opening ports,

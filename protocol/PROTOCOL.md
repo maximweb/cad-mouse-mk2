@@ -40,6 +40,7 @@ verified with `IDENTIFY`.
 | `GET_CAPTURE_STATUS`                                | `OK mode=NORMAL` or `OK mode=CAPTURE`                                                                                            |
 | `ENTER_CAPTURE_MODE`                                | `OK mode=CAPTURE rebooting`, then the device reboots; `ERR REJECTED` unless running or asleep                                      |
 | `EXIT_CAPTURE_MODE`                                 | `OK mode=NORMAL rebooting` when in capture mode, otherwise `OK mode=NORMAL`                                                      |
+| `TRY_PARAMETER ISOLATION_POWER=4`                   | `OK ISOLATION_POWER=4.000000`; only in capture mode, otherwise `ERR REJECTED`                                                    |
 
 `last_result` describes the latest calibration attempt since boot: `NONE`, `OK`, `SAVE_FAILED`
 (applied but not stored), `NO_SAMPLES`, `UNSTABLE` (sensor readings varied too much), `WEAK_MOMENT`
@@ -84,6 +85,12 @@ reboots. The next boot reads and clears the request, then exposes a normal HID d
 vendor-defined input report `0x20` (usage page `0xFF00`). The request does not survive a power
 cycle, so unplugging the device, or any later reset, returns it to normal mode.
 `EXIT_CAPTURE_MODE` reboots without storing a request.
+
+`TRY_PARAMETER` takes the same assignment as `SET_PARAMETER`, but the value only goes to the motion
+filter and is not saved, so the frames' final axes show its effect. It accepts the normalization
+limits, deadzones, `ISOLATION_POWER` and `RESPONSE_CURVE_POWER`; other names give `ERR UNKNOWN_KEY`.
+`GET_PARAMETER` and `GET_SETTINGS` keep reporting the saved values. A reboot, or any command that
+saves settings, ends the trial.
 
 In capture mode the firmware sends only frames on report `0x20`; axis and button reports are
 suppressed, and inactivity sleep is disabled. Each report carries 63 payload bytes, all

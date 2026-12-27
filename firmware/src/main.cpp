@@ -319,7 +319,7 @@ void loop()
 
             if (sensor_status == HALL_STATUS_OK) {
                 PERFORMANCE_BEGIN(0, PerformanceProfiler::Section::CORE0_HANDOVER);
-                const RuntimeSettings::RuntimeConfig settings = RuntimeSettings::instance().snapshot();
+                const RuntimeSettings::RuntimeConfig settings = RuntimeSettings::instance().active();
                 RuntimeFilterConfig filter_config{};
                 filter_config.translation_limits_max[0] = settings.normalization_x_max;
                 filter_config.translation_limits_max[1] = settings.normalization_y_max;

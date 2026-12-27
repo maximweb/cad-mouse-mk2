@@ -226,7 +226,7 @@ def read_frames(device, duration, on_frame, clock=time.monotonic, stop=None):
     }
 
 
-def record(duration, on_frame, port=None, serial_number=None, hid_module=None, stop=None):
+def record(duration, on_frame, port=None, serial_number=None, hid_module=None, stop=None, on_start=None, on_end=None):
     """Record the capture stream and leave the device in normal mode afterwards.
 
     Args:
@@ -236,6 +236,9 @@ def record(duration, on_frame, port=None, serial_number=None, hid_module=None, s
         serial_number: USB serial number to select one of several devices.
         hid_module: Replacement for the hidapi module.
         stop: Optional threading.Event that ends the recording when set.
+        on_start: Optional callback that receives the device context before the first frame.
+        on_end: Optional callback run after the last frame, while still in capture mode. It also
+            runs when on_start or the reading fails.
 
     Returns:
         The summary of read_frames() plus ``returned_to_normal`` and ``device``, the context
@@ -249,8 +252,12 @@ def record(duration, on_frame, port=None, serial_number=None, hid_module=None, s
     try:
         device = open_capture_device(identity, hid_module)
         try:
+            if on_start is not None:
+                on_start(context)
             summary = read_frames(device, duration, on_frame, stop=stop)
         finally:
+            if on_end is not None:
+                on_end()
             device.close()
     finally:
         # Port names can change across the reboot, so only an explicit port is reused.

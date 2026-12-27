@@ -10,6 +10,7 @@ from pathlib import Path
 import random
 import sys
 import threading
+import time
 
 try:
     import colorlog
@@ -21,6 +22,7 @@ from .discovery import connect_settings_port, list_candidate_ports, probe_ports,
 from .keys import single_keys
 from . import limits
 from .maintenance import maintenance_request
+from . import view
 from .settings import (
     PARAMETER_TYPES,
     fetch_settings,
@@ -31,7 +33,7 @@ from .settings import (
     verify_set_response,
     write_snapshot,
 )
-from .recorder import manifest_path_for, record_to_csv
+from .recorder import manifest_path_for, record, record_to_csv
 from .transport import ProtocolError, exchange
 
 logger = logging.getLogger(__name__)
@@ -99,6 +101,7 @@ def main(argv=None):
     limits_apply = limits_actions.add_parser("apply", parents=[json_option], help="Write a session's limits to the device")
     limits_apply.add_argument("session", type=Path, help="The session's .csv or .json file")
     limits_apply.add_argument("--yes", action="store_true", help="Apply without asking")
+    commands.add_parser("try", parents=[json_option], help="Move a shape on screen and change the two powers live")
     args = parser.parse_args(argv)
 
     # The stream lets colorlog drop colors for redirected output and honor NO_COLOR.
@@ -400,6 +403,12 @@ def apply_limits(connection, suggestion, session_path, confirm=None):
     if confirm is not None and not confirm(len(changes)):
         return {"applied": {}, "backup": None}, "Nothing applied."
     backup = session_path.with_name(f"{session_path.stem}-backup-{datetime.now():%Y%m%d-%H%M%S}.json")
+    return write_changes(connection, changes, current, backup)
+
+
+def write_changes(connection, changes, current, backup):
+    """Save the current settings to backup, then write the changed ones."""
+    backup.parent.mkdir(parents=True, exist_ok=True)
     write_snapshot(backup, current)
     assignments, _ = prepare_patch(changes, current)
     applied = {}
@@ -409,6 +418,152 @@ def apply_limits(connection, suggestion, session_path, confirm=None):
     text = "\n".join(f"OK {name}={value}" for name, value in applied.items())
     text += f"\nPrevious settings saved to {backup}; restore them with: cadmouse apply {backup}"
     return {"applied": applied, "backup": str(backup)}, text
+
+
+TRIED = ("ISOLATION_POWER", "RESPONSE_CURVE_POWER")
+POWER_KEYS = {"1": (TRIED[0], -0.5), "2": (TRIED[0], 0.5), "3": (TRIED[1], -0.5), "4": (TRIED[1], 0.5)}
+FRAME_PERIOD_S = 1 / 30
+
+
+def draw_try(output, values, device, comparing, braille, motion=None, speed=1.0):
+    """Return the whole screen of the try view; motion selects speed mode."""
+    def power(label, name, keys):
+        return f"{label} {values[name]:<4g} (device {device[name]:g})   [{keys[0]}] less  [{keys[1]}] more"
+
+    showing = styled("SHOWING THE DEVICE'S VALUES", "yellow") if comparing else "showing your values"
+    if motion is None:
+        mode = "position mode   [m] speed mode"
+    else:
+        mode = f"speed mode x{speed:g}   [m] position mode   [5] slower  [6] faster  [space] recentre"
+    return [
+        styled("TRY SETTINGS", "bold") + "   " + showing,
+        power("isolation     ", TRIED[0], "12"),
+        power("response curve", TRIED[1], "34"),
+        "[c] compare with device   [r] reset powers   [q] quit",
+        mode,
+        "",
+        *view.scene(output, braille=braille, motion=motion, color="NO_COLOR" not in os.environ),
+    ]
+
+
+def open_during_capture(port, serial_number, timeout=10):
+    """Open the settings port while the capture stream runs; it may appear shortly after the HID interface."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            connection, _ = connect_settings_port(port, serial_number)
+            return connection
+        except (RuntimeError, ProtocolError, TimeoutError, serial.SerialException):
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.25)
+
+
+def try_settings(args):
+    """Show the live pose with adjustable powers; offer to write them at the end."""
+    if args.json or not interactive(args):
+        raise UsageError("try needs a terminal and does not support --json")
+    try:
+        "\u2800\u2588".encode(sys.stderr.encoding or "ascii")
+        braille = True
+    except (UnicodeEncodeError, LookupError):
+        braille = False
+    say("The device reboots into capture mode; the pointer will not move.")
+    stop = threading.Event()
+    device, values = {}, {}
+    comparing = False
+    drawn_at = 0.0
+    connection = None
+    motion = view.Motion()
+    speed_mode, speed, last_us = True, 1.0, None
+
+    def send(settings):
+        """Make the device filter with these powers, without saving them."""
+        for name in TRIED:
+            assignments, _ = prepare_patch({name: settings[name]}, device)
+            _, expected, wire_value = assignments[0]
+            response = exchange(connection, f"TRY_PARAMETER {name}={wire_value}")
+            verify_set_response(name, expected, response)
+
+    def on_start(context):
+        nonlocal connection, screen
+        device.update(context["settings"])
+        values.update({name: device[name] for name in TRIED})
+        connection = open_during_capture(args.port, args.serial_number)
+        try:
+            send(values)  # fails here, before the screen changes, if the firmware is too old
+        except ProtocolError as error:
+            raise RuntimeError(f"the device rejected TRY_PARAMETER ({error}); is the firmware current?") from error
+        sys.stderr.write("\x1b[?1049h\x1b[?25l\x1b[2J")  # alternate screen, no cursor
+        screen = True
+
+    def on_frame(frame):
+        nonlocal comparing, drawn_at, speed_mode, speed, last_us
+        for key in pressed():
+            if key == "q":
+                stop.set()
+            elif key == "m":
+                speed_mode = not speed_mode
+            elif key == " ":
+                motion.recentre()
+            elif key in ("5", "6"):
+                speed = min(max(speed * (2 if key == "6" else 0.5), 0.25), 4.0)
+            elif key == "c":
+                comparing = not comparing
+                send(device if comparing else values)
+            elif key == "r":
+                values.update({name: device[name] for name in TRIED})
+                send(device if comparing else values)
+            elif key in POWER_KEYS:
+                name, step = POWER_KEYS[key]
+                values[name] = min(max(values[name] + step, 0.5), 5.0)
+                comparing = False
+                send(values)
+            else:
+                continue
+            drawn_at = 0.0
+        # Device time, so that speed does not depend on when the computer handles a frame.
+        seconds = 0.0 if last_us is None else min((frame["timestamp_us"] - last_us) / 1e6, 0.1)
+        last_us = frame["timestamp_us"]
+        if speed_mode:
+            motion.advance(frame["output"], seconds, speed)
+        now = time.monotonic()
+        if now - drawn_at < FRAME_PERIOD_S:
+            return
+        drawn_at = now
+        lines = draw_try(
+            frame["output"], values, device, comparing, braille, motion if speed_mode else None, speed
+        )
+        sys.stderr.write("\x1b[H" + "".join(f"{line}\x1b[K\n" for line in lines))
+        sys.stderr.flush()
+
+    def on_end():
+        if connection is not None:
+            connection.close()  # leaving capture mode needs the port
+
+    screen = False
+    try:
+        with single_keys(sys.stdin) as pressed:
+            summary = record(
+                None, on_frame, port=args.port, serial_number=args.serial_number, stop=stop,
+                on_start=on_start, on_end=on_end,
+            )
+    finally:
+        if screen:
+            sys.stderr.write("\x1b[?25h\x1b[?1049l")
+            sys.stderr.flush()
+
+    changes = {name: value for name, value in values.items() if abs(value - device[name]) > 1e-4}
+    chosen = ", ".join(f"{name}={value:g}" for name, value in values.items())
+    if not changes or not summary.get("returned_to_normal", True):
+        return dict(values), f"Ended with {chosen or 'no frames'}; the device is unchanged."
+    if not ask(f"Write {chosen} to the device?", sys.stdin.readline):
+        return dict(values), f"Ended with {chosen}; nothing written."
+    connection, _ = connect_settings_port(args.port, args.serial_number)
+    backup = Path.home() / "cadmouse-recordings" / f"try-backup-{datetime.now():%Y%m%d-%H%M%S}.json"
+    with connection:
+        _, text = write_changes(connection, changes, fetch_settings(connection), backup)
+    return dict(values), text
 
 
 def run_command(args):
@@ -437,6 +592,9 @@ def run_command(args):
             confirm_probe(targets)
         results = probe_ports(targets)
         return results, format_ports(results, True)
+
+    if args.command == "try":
+        return try_settings(args)
 
     if args.command == "capture" and args.action == "record":
         return record_csv(args)

@@ -61,6 +61,21 @@ public:
     void task();
 
     RuntimeConfig snapshot() const;
+    /**
+     * @brief The settings the motion filter runs with: tried values while a trial is active,
+     *        otherwise the saved ones.
+     */
+    RuntimeConfig active() const;
+    /**
+     * @brief Run the motion filter with a value that is kept in memory only.
+     *
+     * Saved settings are untouched. Any persisting change or a reboot ends the trial. Core 0 only.
+     *
+     * @param key A normalization limit, deadzone or power; other keys give UNKNOWN_KEY.
+     * @param value Raw value as for setParameter().
+     * @return APPLIED, UNKNOWN_KEY or INVALID_VALUE.
+     */
+    SetResult tryParameter(RuntimeSettingsParameter::Key key, uint32_t value);
     bool resetToDefaults();
     bool saveSnapshot(const RuntimeConfig& config);
     uint8_t ledBrightness() const;
@@ -86,6 +101,8 @@ public:
 
 private:
     RuntimeConfig m_config{};
+    RuntimeConfig m_trial{};
+    bool m_trial_active{false};
     bool m_dirty{false};
     uint32_t m_last_change_time_ms{0};
     bool m_save_error_logged{false};
@@ -93,4 +110,5 @@ private:
     bool load();
     bool save();
     void mark_dirty();
+    static SetResult applyValue(RuntimeSettingsParameter::Key key, uint32_t value, RuntimeConfig& candidate);
 };

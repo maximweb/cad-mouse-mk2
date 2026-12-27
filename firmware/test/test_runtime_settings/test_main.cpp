@@ -398,6 +398,23 @@ namespace {
         TEST_ASSERT_FALSE(record_matches(before, before_length));
     }
 
+    void test_tried_value_is_active_but_not_saved()
+    {
+        RuntimeSettings& settings = RuntimeSettings::instance();
+        const float saved = settings.snapshot().isolation_power;
+        const float tried = saved == 2.0f ? 3.0f : 2.0f;
+        uint32_t raw = 0;
+        memcpy(&raw, &tried, sizeof(raw));
+
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(RuntimeSettings::SetResult::APPLIED), static_cast<int>(settings.tryParameter(RuntimeSettingsParameter::Key::ISOLATION_CURVE_POWER, raw)));
+        TEST_ASSERT_EQUAL_FLOAT(tried, settings.active().isolation_power);
+        TEST_ASSERT_EQUAL_FLOAT(saved, settings.snapshot().isolation_power);
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(RuntimeSettings::SetResult::UNKNOWN_KEY), static_cast<int>(settings.tryParameter(RuntimeSettingsParameter::Key::BRIGHTNESS, 1)));
+
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(RuntimeSettings::SetResult::APPLIED), static_cast<int>(settings.setParameter(RuntimeSettingsParameter::Key::BRIGHTNESS, LED_BRIGHTNESS)));
+        TEST_ASSERT_EQUAL_FLOAT(saved, settings.active().isolation_power);
+    }
+
     void test_restore_and_persist_runtime_defaults_at_suite_end()
     {
         TEST_ASSERT_TRUE(RuntimeSettings::instance().resetToDefaults());
@@ -435,6 +452,7 @@ void setup()
     RUN_TEST(test_motion_settings_set_persists_and_invalid_value_is_atomic);
     RUN_TEST(test_inactivity_timeout_set_persists_and_invalid_value_is_atomic);
     RUN_TEST(test_axis_limit_set_persists_and_invalid_value_is_atomic);
+    RUN_TEST(test_tried_value_is_active_but_not_saved);
     RUN_TEST(test_restore_and_persist_runtime_defaults_at_suite_end);
     UNITY_END();
 }

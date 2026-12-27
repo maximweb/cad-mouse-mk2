@@ -109,6 +109,25 @@ RuntimeSettings::RuntimeConfig RuntimeSettings::snapshot() const
     return m_config;
 }
 
+RuntimeSettings::RuntimeConfig RuntimeSettings::active() const
+{
+    return m_trial_active ? m_trial : m_config;
+}
+
+RuntimeSettings::SetResult RuntimeSettings::tryParameter(RuntimeSettingsParameter::Key key, uint32_t value)
+{
+    if (key < RuntimeSettingsParameter::Key::TRANSLATION_X_MAX || key > RuntimeSettingsParameter::Key::RESPONSE_CURVE) {
+        return SetResult::UNKNOWN_KEY;
+    }
+    RuntimeConfig candidate = active();
+    const SetResult result = applyValue(key, value, candidate);
+    if (result == SetResult::APPLIED) {
+        m_trial = candidate;
+        m_trial_active = true;
+    }
+    return result;
+}
+
 bool RuntimeSettings::resetToDefaults()
 {
     return saveSnapshot(RuntimeConfig{});
@@ -117,6 +136,7 @@ bool RuntimeSettings::resetToDefaults()
 bool RuntimeSettings::saveSnapshot(const RuntimeConfig& config)
 {
     m_config = config;
+    m_trial_active = false;
     mark_dirty();
     const bool saved = save();
     m_save_error_logged = !saved;
@@ -283,7 +303,7 @@ bool RuntimeSettings::getParameter(RuntimeSettingsParameter::Key key, uint32_t& 
     return false;
 }
 
-RuntimeSettings::SetResult RuntimeSettings::setParameter(RuntimeSettingsParameter::Key key, uint32_t value)
+RuntimeSettings::SetResult RuntimeSettings::applyValue(RuntimeSettingsParameter::Key key, uint32_t value, RuntimeConfig& candidate)
 {
     const RuntimeSettingsParameter::Type value_type = RuntimeSettingsParameter::type(key);
     if ((value_type == RuntimeSettingsParameter::Type::BOOLEAN && value > 1) || (value_type == RuntimeSettingsParameter::Type::UINT8 && value > UINT8_MAX) || (value_type == RuntimeSettingsParameter::Type::RGB24 && value > 0xFFFFFF)) {
@@ -299,7 +319,6 @@ RuntimeSettings::SetResult RuntimeSettings::setParameter(RuntimeSettingsParamete
         return SetResult::INVALID_VALUE;
     }
 
-    RuntimeConfig candidate = m_config;
     switch (key) {
         case RuntimeSettingsParameter::Key::BRIGHTNESS:
             candidate.led_brightness = static_cast<uint8_t>(value);
@@ -404,8 +423,19 @@ RuntimeSettings::SetResult RuntimeSettings::setParameter(RuntimeSettingsParamete
     if (!RuntimeSettingsParameter::isValidGlowBrightness(candidate.led_input_glow_min_brightness, candidate.led_brightness, candidate.led_input_glow_max_brightness)) {
         return SetResult::INVALID_VALUE;
     }
+    return SetResult::APPLIED;
+}
+
+RuntimeSettings::SetResult RuntimeSettings::setParameter(RuntimeSettingsParameter::Key key, uint32_t value)
+{
+    RuntimeConfig candidate = m_config;
+    const SetResult result = applyValue(key, value, candidate);
+    if (result != SetResult::APPLIED) {
+        return result;
+    }
 
     m_config = candidate;
+    m_trial_active = false;
     mark_dirty();
     if (save()) {
         m_save_error_logged = false;

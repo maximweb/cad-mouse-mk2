@@ -214,7 +214,8 @@ void SerialCommandController::processCommand(char* command)
         return;
     }
 
-    if (strcmp(command_name, "SET_PARAMETER") == 0) {
+    const bool try_only = strcmp(command_name, "TRY_PARAMETER") == 0;
+    if (try_only || strcmp(command_name, "SET_PARAMETER") == 0) {
         if (argument == nullptr || extra_argument != nullptr) {
             sendError("INVALID_ARGUMENT");
             return;
@@ -237,8 +238,16 @@ void SerialCommandController::processCommand(char* command)
             return;
         }
 
+        // Trials are limited to capture mode, where the device does not move the pointer and
+        // leaving it reboots, which discards them.
+        if (try_only && !CaptureMode::active()) {
+            sendError("REJECTED");
+            return;
+        }
+
         RuntimeSettings& settings = RuntimeSettings::instance();
-        const RuntimeSettings::SetResult result = settings.setParameter(parsed.key, parsed.raw_value);
+        const RuntimeSettings::SetResult result = try_only ? settings.tryParameter(parsed.key, parsed.raw_value)
+                                                           : settings.setParameter(parsed.key, parsed.raw_value);
         if (result == RuntimeSettings::SetResult::INVALID_VALUE) {
             sendError("INVALID_VALUE", argument);
             return;
@@ -249,6 +258,16 @@ void SerialCommandController::processCommand(char* command)
         }
         if (result == RuntimeSettings::SetResult::UNKNOWN_KEY) {
             sendError("UNKNOWN_KEY");
+            return;
+        }
+
+        if (try_only) {
+            // sendParameter() reports saved values, so echo the tried one.
+            m_serial.print("OK ");
+            m_serial.print(RuntimeSettingsParameter::name(parsed.key));
+            m_serial.print('=');
+            print_parameter_value(m_serial, parsed.type, parsed.raw_value);
+            m_serial.println();
             return;
         }
 
