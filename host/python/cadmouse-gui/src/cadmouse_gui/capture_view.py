@@ -4,18 +4,22 @@ import math
 
 from dash import dcc, html
 
+from cadmouse import limits
 from cadmouse.capture import OUTPUT_NAMES, POSE_NAMES, RAW_NAMES
+
+from .common import card, heading, tip
+from .plots import FONT_SIZE, axis_line, axis_style, modebar, plot_colors, sensor_line
 
 PLOT_SECONDS = 5.0
 # Each bucket keeps its minimum and maximum, which bounds a trace to twice this many points.
 PLOT_BUCKETS = 400
 # The three panels use y, y2 and y3; this one overlays the pose panel.
 _ROTATION_AXIS = "y4"
-# Half-height of the pose axes (mm and degrees) when the knob is at rest.
-_MIN_POSE_RANGE = 0.1
+# Room above the largest value, so that a line at the limit does not vanish into the frame.
+_HEADROOM = 1.05
 _PANELS = (
-    ("Raw sensors (mT)", "raw_mT", RAW_NAMES),
-    ("Filter pose, before normalization (left: mm, right: degrees)", "pose", POSE_NAMES),
+    ("Raw sensors", "raw_mT", RAW_NAMES),
+    ("Filter pose, before normalization", "pose", POSE_NAMES),
     ("Final output (full scale = 1)", "output", OUTPUT_NAMES),
 )
 
@@ -36,26 +40,40 @@ def decimate(times, values, buckets=PLOT_BUCKETS):
     return thinned_times, thinned_values
 
 
-def _split_pose_axis(layout, translation_axis, traces, grid_color):
-    """Give rotation its own right-hand axis, with both zeros on the same line."""
+def _pose_limits(settings):
+    """Return the largest translation (mm) and rotation (degrees) normalization limits."""
+    values = {**limits.DEFAULT_LIMITS, **(settings or {})}
+    return [max(values[f"NORMALIZATION_{axis}_{bound}"] for axis in axes for bound in ("MIN", "MAX"))
+            for axes in (("X", "Y", "Z"), ("RX", "RY", "RZ"))]
+
+
+def _split_pose_axis(layout, translation_axis, traces, style, settings):
+    """Give rotation its own right-hand axis, with both zeros on the same line.
+
+    Both axes span their largest limit and grow by one common factor, so that equal heights
+    always mean equal shares of the limits.
+    """
     translation = layout[translation_axis]
-    translation["title"] = {"text": "mm"}
-    rotation = {"overlaying": translation_axis.replace("axis", ""), "side": "right", "showgrid": False,
-                "title": {"text": "degrees"}, "gridcolor": grid_color}
+    translation["title"] = {"text": "Translation (mm)"}
+    rotation = {**style, "overlaying": translation_axis.replace("axis", ""), "side": "right", "showgrid": False,
+                "mirror": False, "title": {"text": "Rotation (deg)"}}
     layout["yaxis" + _ROTATION_AXIS[1:]] = rotation
-    for axis, group in ((translation, traces[:3]), (rotation, traces[3:])):
-        peak = max((abs(value) for trace in group for value in trace["y"]), default=0.0)
-        # A floor keeps sensor noise at rest from filling the whole panel.
-        limit = max(peak * 1.1, _MIN_POSE_RANGE)
-        axis["range"] = [-limit, limit]
+    bounds = _pose_limits(settings)
+    shares = (abs(value) / bound for bound, group in zip(bounds, (traces[:3], traces[3:]))
+              for trace in group for value in trace["y"])
+    factor = max(1.0, max(shares, default=0.0))
+    for axis, bound in zip((translation, rotation), bounds):
+        axis["range"] = [-bound * factor * _HEADROOM, bound * factor * _HEADROOM]
 
 
-def capture_figure(frames, theme="light"):
+def capture_figure(frames, theme="light", settings=None):
     """Plot the last few seconds of the capture stream.
 
     Args:
         frames: Decoded frames in capture order.
         theme: "light" or "dark".
+        settings: Device settings, whose normalization limits scale the pose axes;
+            the firmware defaults without them.
 
     Returns:
         A Plotly figure as plain dictionaries, which is much cheaper to build than graph objects.
@@ -64,45 +82,50 @@ def capture_figure(frames, theme="light"):
         newest = frames[-1]["timestamp_us"]
         frames = [frame for frame in frames if newest - frame["timestamp_us"] <= PLOT_SECONDS * 1e6]
     times = [(frame["timestamp_us"] - frames[-1]["timestamp_us"]) / 1e6 for frame in frames]
-    text_color = "#e8e8e8" if theme == "dark" else "#222222"
-    grid_color = "#444444" if theme == "dark" else "#dddddd"
+    colors = plot_colors(theme)
+    style = axis_style(theme)
     traces = []
     layout = {
-        "height": 720,
-        "margin": {"l": 50, "r": 10, "t": 30, "b": 40},
-        # Keeps the legend clear of the rotation axis.
-        "legend": {"x": 1.08},
+        "height": 600,
+        "margin": {"l": 55, "r": 55, "t": 22, "b": 40},
         "paper_bgcolor": "rgba(0,0,0,0)",
-        "plot_bgcolor": "rgba(0,0,0,0)",
-        "font": {"color": text_color},
+        "plot_bgcolor": colors["plot"],
+        "font": {"color": colors["text"], "size": FONT_SIZE},
         "uirevision": "capture",
-        "xaxis": {"title": {"text": "Seconds before the newest frame"}, "anchor": "y3",
-                  "range": [-PLOT_SECONDS, 0], "gridcolor": grid_color},
+        "modebar": modebar(theme),
+        "xaxis": {**style, "mirror": "allticks", "title": {"text": "Time before the newest frame (s)"}, "anchor": "y3",
+                  "range": [-PLOT_SECONDS, 0]},
         "annotations": [],
     }
     height = 1 / len(_PANELS)
     for row, (title, key, names) in enumerate(_PANELS, start=1):
         axis = "" if row == 1 else str(row)
         top = 1 - (row - 1) * height
-        layout[f"yaxis{axis}"] = {"domain": [top - height + 0.05, top - 0.03], "gridcolor": grid_color}
+        layout[f"yaxis{axis}"] = {**style, "domain": [top - height + 0.03, top - 0.05],
+                                  "title": {"text": "Field (mT)" if key == "raw_mT" else "Value (-)"}}
+        # A legend beside each panel, clear of the rotation axis.
+        layout[f"legend{'' if row == 1 else row}"] = {"x": 1.08, "y": top - 0.05, "yanchor": "top"}
         layout["annotations"].append({
-            "text": title, "x": 0, "y": top, "xref": "paper", "yref": "paper",
+            "text": title, "x": 0, "y": top - 0.05, "xref": "paper", "yref": "paper",
             "xanchor": "left", "yanchor": "bottom", "showarrow": False,
         })
         for channel, name in enumerate(names):
             values = [frame[key][channel] for frame in frames]
-            trace_axis, line, label = f"y{axis}", {"width": 1}, name
+            trace_axis, label = f"y{axis}", name
+            line = sensor_line(theme, channel) if key == "raw_mT" else axis_line(theme, channel)
             if key == "pose":
                 if channel >= 3:
                     values = [math.degrees(value) for value in values]
-                    trace_axis, line, label = _ROTATION_AXIS, {"width": 1, "dash": "dot"}, f"{name} (°)"
+                    trace_axis, label = _ROTATION_AXIS, f"{name} (°)"
                 else:
                     label = f"{name} (mm)"
             x, y = decimate(times, values)
             traces.append({"type": "scatter", "mode": "lines", "name": label, "x": x, "y": y,
-                           "yaxis": trace_axis, "line": line})
+                           "yaxis": trace_axis, "line": line, "legend": f"legend{'' if row == 1 else row}"})
         if key == "pose":
-            _split_pose_axis(layout, f"yaxis{axis}", traces[-len(names):], grid_color)
+            _split_pose_axis(layout, f"yaxis{axis}", traces[-len(names):], style, settings)
+        elif key == "output":
+            layout[f"yaxis{axis}"]["range"] = [-_HEADROOM, _HEADROOM]  # the output is clamped to 1
     return {"data": traces, "layout": layout}
 
 
@@ -128,28 +151,29 @@ def capture_status(state):
 
 
 def capture_section():
-    """Build the collapsible capture section."""
-    return html.Details([
-        html.Summary("Extended capture (HID recording)", className="settings-panel-heading"),
-        html.P("Records every filter sample to a CSV file. The device reboots into capture mode and back, "
-               "the pointer stops working meanwhile, and a vendor driver that holds the device must be off. "
-               "The plots show the last few seconds and do not affect what is recorded."),
+    """Build the extended recording card."""
+    return card(
+        heading("Extended recording", tip(
+            "Records every filter sample to a CSV file with a description next to it. The device reboots into "
+            "capture mode and back, the pointer stops working meanwhile, and a vendor driver that holds the "
+            "device must be off. The plots show the last few seconds and do not affect what is recorded.",
+            ("ENTER_CAPTURE_MODE", "GET_CAPTURE_STATUS", "EXIT_CAPTURE_MODE"),
+            ("cadmouse capture record --out <file>.csv",
+             "cadmouse capture record --seconds <seconds> --out <file>.csv",
+             "cadmouse capture status", "cadmouse capture enter", "cadmouse capture exit"),
+        )),
         html.Div([
-            html.Div([
-                html.Label("CSV file (empty: new file in your cadmouse-recordings folder)"),
-                dcc.Input(id="capture-path", type="text", style={"width": "28rem", "maxWidth": "100%"}),
-            ], className="monitoring-field"),
-            html.Div([
-                html.Label("Time limit (seconds, optional)"),
-                dcc.Input(id="capture-limit", type="number", min=1),
-            ], className="monitoring-field"),
-            html.Div([
-                html.Button("Start recording", id="capture-start", className="primary-action"),
-                html.Button("Stop recording", id="capture-stop", disabled=True),
-            ], className="monitoring-actions"),
-        ], className="monitoring-controls"),
-        html.Pre(id="capture-message"),
-        html.Pre("Not recording.", id="capture-status"),
+            html.Label([html.Span("File (empty: a new one in cadmouse-recordings)"),
+                        dcc.Input(id="capture-path", type="text")], className="field wide"),
+            html.Label([html.Span("Time limit (s)"),
+                        dcc.Input(id="capture-limit", type="number", min=1)], className="field"),
+            html.Button("Start recording", id="capture-start", className="primary-action"),
+            html.Button("Stop recording", id="capture-stop", disabled=True),
+            html.Button("Delete last recording", id="capture-discard", className="danger", disabled=True),
+        ], className="row bottom"),
+        dcc.ConfirmDialog(id="confirm-discard"),
+        html.P(id="capture-message", className="muted"),
+        html.Pre("Not recording.", id="capture-status", className="status-text"),
         dcc.Graph(id="capture-graph", figure=capture_figure([])),
         dcc.Interval(id="capture-tick", interval=250),
-    ], className="settings-panel")
+    )

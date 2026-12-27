@@ -7,7 +7,8 @@ document.addEventListener("keydown", function (event) {
         return;
     }
     const button = document.getElementById(id);
-    if (button && !button.disabled) {
+    // A button on a page that is not shown must not react, nor keep the key from scrolling.
+    if (button && !button.disabled && button.offsetParent !== null) {
         event.preventDefault();
         button.click();
     }

@@ -9,8 +9,10 @@ import time
 
 from cadmouse import DeviceSession, limits, list_candidate_ports, probe_ports
 from cadmouse.discovery import identify_device_ports, usb_ports
-from cadmouse.transport import ProtocolError, serial
+from cadmouse.transport import ProtocolError, serial, logger as transport_logger
 from cadmouse.tuning import write_changes
+
+from .activity import ActivityLog, follow_transport
 
 
 MIN_POLL_INTERVAL_SECONDS = 0.1
@@ -36,7 +38,9 @@ class DeviceController:
         self._errors = {}
         self._history = {"sensor": deque(maxlen=18000), "hid": deque(maxlen=18000)}
         self._thread = threading.Thread(target=self._run, name="cadmouse-serial", daemon=True)
+        self.activity = ActivityLog()
         self._thread.start()
+        self._log_handler = follow_transport(self._thread.ident, self.activity.add)
 
     def call(self, operation, *args):
         """Run an operation on the serial owner and return its result."""
@@ -58,11 +62,17 @@ class DeviceController:
                 "history": {name: list(values) for name, values in self._history.items()},
             }
 
+    def connection(self):
+        """Return (port, monitoring); much cheaper than a snapshot with its history."""
+        with self._lock:
+            return self._port, self._monitoring
+
     def close(self):
         """Stop the worker and close its device connection."""
         if self._thread.is_alive():
             self.call("shutdown")
             self._thread.join()
+        transport_logger.removeHandler(self._log_handler)
 
     def _run(self):
         next_poll = time.monotonic()

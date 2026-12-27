@@ -164,3 +164,19 @@ def test_pose_rotation_is_plotted_in_degrees_on_its_own_axis():
     for axis in ("yaxis2", "yaxis4"):
         low, high = figure["layout"][axis]["range"]
         assert low == -high
+
+
+def test_pose_axes_span_the_limits_and_grow_together():
+    settings = {f"NORMALIZATION_{axis}_{bound}": value
+                for axis, value in (("X", 2.0), ("Y", 1.0), ("Z", 1.0), ("RX", 5.0), ("RY", 5.0), ("RZ", 4.0))
+                for bound in ("MIN", "MAX")}
+    layout = capture_figure([frame(1)], settings=settings)["layout"]
+    assert layout["yaxis2"]["range"][1] == pytest.approx(2.0 * 1.05)
+    assert layout["yaxis4"]["range"][1] == pytest.approx(5.0 * 1.05)
+    assert layout["yaxis3"]["range"] == [-1.05, 1.05]
+
+    moved = frame(1)
+    moved["pose"] = [-3.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    layout = capture_figure([moved], settings=settings)["layout"]
+    assert layout["yaxis2"]["range"][1] == pytest.approx(3.0 * 1.05)
+    assert layout["yaxis4"]["range"][1] == pytest.approx(7.5 * 1.05)

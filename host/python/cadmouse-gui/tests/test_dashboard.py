@@ -1,4 +1,5 @@
 import json
+import logging
 import threading
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock
@@ -8,11 +9,17 @@ import pytest
 from werkzeug.serving import WSGIRequestHandler
 
 from cadmouse.transport import ProtocolError
-from cadmouse_gui.app import (
-    DashboardRequestHandler, SETTING_METADATA, create_app, graph, live_values, setting_control,
-    setting_field, setting_group, setting_tooltip, setting_value_from_control, setting_value_to_control,
-)
+from cadmouse_gui.actions import calibration_value
+from cadmouse_gui.activity import ActivityLog, follow_transport
+from cadmouse_gui.capture_session import CaptureSession
+from cadmouse_gui.capture_view import capture_figure
+from cadmouse_gui.app import DashboardRequestHandler, create_app, move_output, recent_sessions
 from cadmouse_gui.controller import DeviceController
+from cadmouse_gui.plots import graph, live_values
+from cadmouse_gui.settings_page import (
+    GROUPS, SETTING_METADATA, setting_control, setting_field, setting_group, setting_tooltip,
+    setting_value_from_control, setting_value_to_control,
+)
 from cadmouse.settings import PARAMETER_TYPES
 
 
@@ -185,11 +192,13 @@ def test_settings_have_descriptive_labels_and_protocol_tooltips():
     field = setting_field("LED_BRIGHTNESS", PARAMETER_TYPES["LED_BRIGHTNESS"])
     heading = field.children[0]
     tooltip = heading.children[1].children[1].children
+    commands = [item.children for item in tooltip if item.__class__.__name__ == "Code"]
 
     assert heading.children[0].children == "Steady LED brightness"
     assert tooltip[0].children.startswith("Base brightness")
-    assert tooltip[1].children == "GET_PARAMETER LED_BRIGHTNESS"
-    assert tooltip[2].children == "SET_PARAMETER LED_BRIGHTNESS=<value>"
+    assert commands == [
+        "GET_PARAMETER LED_BRIGHTNESS", "SET_PARAMETER LED_BRIGHTNESS=<value>", "cadmouse set LED_BRIGHTNESS=<value>",
+    ]
     assert setting_tooltip("NORMALIZATION_X_MAX").endswith(
         "GET_PARAMETER NORMALIZATION_X_MAX\nSET_PARAMETER NORMALIZATION_X_MAX=<value>"
     )
@@ -260,13 +269,10 @@ def test_plot_axes_have_consistent_scientific_ticks_and_framing():
     assert figure.layout.xaxis.showline is True
     assert figure.layout.xaxis.mirror is True
     assert figure.layout.paper_bgcolor != figure.layout.plot_bgcolor
-    assert figure.layout.legend.bgcolor == figure.layout.plot_bgcolor
-    assert figure.layout.legend.bordercolor is not None
-    assert figure.layout.legend.borderwidth == 1
-    assert figure.layout.legend.x == 0
-    assert figure.layout.legend.xanchor == "left"
-    assert figure.layout.legend.y == 1
-    assert figure.layout.legend.yanchor == "top"
+    assert figure.layout.yaxis.title.text == "Value (-)"
+    # Above the data area, so that it never covers a trace.
+    assert figure.layout.legend.y > 1
+    assert figure.layout.legend.yanchor == "bottom"
 
 
 def test_sensor_graph_uses_three_side_by_side_subplots():
@@ -303,26 +309,36 @@ def test_app_serves_layout_without_opening_a_port(controller):
     assert client.get("/").status_code == 200
     layout = client.get("/_dash-layout")
     assert layout.status_code == 200
-    assert b"Runtime settings" in layout.data
+    assert b"Settings on the device" in layout.data
     assert b"theme-mode" in layout.data
     assert controller.snapshot()["port"] is None
 
 
-def test_current_dropdowns_disable_search_and_snapshot_order_is_controls_plots_values(controller):
-    app = create_app(controller)
+def components(node):
+    if isinstance(node, (list, tuple)):
+        for child in node:
+            yield from components(child)
+    elif hasattr(node, "_prop_names"):
+        yield node
+        if hasattr(node, "children"):
+            yield from components(node.children)
 
-    def components(node):
-        if isinstance(node, (list, tuple)):
-            for child in node:
-                yield from components(child)
-        elif hasattr(node, "_prop_names"):
-            yield node
-            if hasattr(node, "children"):
-                yield from components(node.children)
 
-    items = list(components(app.layout))
+def layout_items(controller):
+    return list(components(create_app(controller).layout))
+
+
+def setting_names(items):
+    return {
+        item.id["name"] for item in items
+        if isinstance(getattr(item, "id", None), dict) and item.id.get("type") == "setting"
+    }
+
+
+def test_dropdowns_disable_search_and_snapshot_order_is_controls_plots_values(controller):
+    items = layout_items(controller)
     dropdowns = [item for item in items if item.__class__.__name__ == "Dropdown"]
-    assert {item.id for item in dropdowns} == {"port", "maintenance-action"}
+    assert {item.id for item in dropdowns} == {"port", "limits-recent"}
     assert all(item.searchable is False for item in dropdowns)
 
     ids = [item.id for item in items if isinstance(getattr(item, "id", None), str)]
@@ -332,49 +348,28 @@ def test_current_dropdowns_disable_search_and_snapshot_order_is_controls_plots_v
     assert ids.index("hid-graph") < ids.index("latest-values")
 
 
+def test_settings_are_grouped_led_power_limits_filter_feel(controller):
+    items = layout_items(controller)
+    groups = [item for item in items if getattr(item, "className", None) == "card settings-group"]
+
+    assert GROUPS == ("LED", "Power", "Limits", "Filter", "Feel")
+    assert [group.children[0].children[0].children for group in groups] == list(GROUPS)
+    for title, group in zip(GROUPS, groups):
+        assert setting_names(components(group)) == {name for name in PARAMETER_TYPES if setting_group(name) == title}
+    assert setting_names(items) == set(PARAMETER_TYPES)
+
+
 def test_motion_normalization_controls_are_grouped_by_translation_and_rotation(controller):
-    app = create_app(controller)
-
-    def components(node):
-        if isinstance(node, (list, tuple)):
-            for child in node:
-                yield from components(child)
-        elif hasattr(node, "_prop_names"):
-            yield node
-            if hasattr(node, "children"):
-                yield from components(node.children)
-
-    items = list(components(app.layout))
-    setting_names = [
-        item.id["name"]
-        for item in items
-        if isinstance(getattr(item, "id", None), dict) and item.id.get("type") == "setting"
-    ]
-    assert len(setting_names) == len(set(setting_names)) == len(PARAMETER_TYPES)
-    assert set(setting_names) == set(PARAMETER_TYPES)
-
+    items = layout_items(controller)
     tables = [item for item in items if getattr(item, "className", None) == "normalization-table"]
     groups = [item for item in items if getattr(item, "className", None) == "normalization-group"]
-    assert [group.children[0].children for group in groups] == ["Translation", "Rotation"]
-    assert len(tables) == 2
 
-    table_settings = [
-        {
-            item.id["name"]
-            for item in components(table)
-            if isinstance(getattr(item, "id", None), dict)
-            and item.id.get("type") == "setting"
-        }
-        for table in tables
-    ]
-    assert table_settings == [
+    assert [group.children[0].children for group in groups] == ["Translation", "Rotation"]
+    assert [setting_names(components(table)) for table in tables] == [
         {f"NORMALIZATION_{axis}_{bound}" for axis in "XYZ" for bound in ("MAX", "MIN")},
         {f"NORMALIZATION_R{axis}_{bound}" for axis in "XYZ" for bound in ("MAX", "MIN")},
     ]
-    labels = [
-        item for item in components(tables)
-        if item.__class__.__name__ == "Label"
-    ]
+    labels = [item for item in components(tables) if item.__class__.__name__ == "Label"]
     assert len(labels) == 12
     assert all(
         any(getattr(child, "className", None) == "visually-hidden" for child in label.children)
@@ -383,100 +378,29 @@ def test_motion_normalization_controls_are_grouped_by_translation_and_rotation(c
 
 
 def test_led_settings_follow_master_and_glow_hierarchy_with_signed_axis_tables(controller):
-    app = create_app(controller)
-
-    def components(node):
-        if isinstance(node, (list, tuple)):
-            for child in node:
-                yield from components(child)
-        elif hasattr(node, "_prop_names"):
-            yield node
-            if hasattr(node, "children"):
-                yield from components(node.children)
-
-    items = list(components(app.layout))
-    led_group = next(
-        item for item in items
-        if item.__class__.__name__ == "Details"
-        and item.className == "settings-group"
-        and item.children[0].children == "LED"
-    )
-    led_items = list(components(led_group))
+    items = layout_items(controller)
     sections = [
-        item for item in led_items
-        if getattr(item, "className", None)
-        in ("led-hierarchy-section", "led-hierarchy-section led-motion-glow")
+        item for item in items
+        if getattr(item, "className", None) in ("led-hierarchy-section", "led-hierarchy-section led-motion-glow")
     ]
     assert [section.children[0].children for section in sections] == ["LED output", "Motion Glow"]
 
-    tables = [item for item in led_items if getattr(item, "className", None) == "led-axis-color-table"]
-    assert len(tables) == 2
-    table_settings = [
-        {
-            item.id["name"]
-            for item in components(table)
-            if isinstance(getattr(item, "id", None), dict)
-            and item.id.get("type") == "setting"
-        }
-        for table in tables
-    ]
-    assert table_settings == [
+    tables = [item for item in items if getattr(item, "className", None) == "led-axis-color-table"]
+    assert [setting_names(components(table)) for table in tables] == [
         {f"LED_INPUT_GLOW_{axis}_{direction}_COLOR" for axis in "XYZ" for direction in ("POS", "NEG")},
         {f"LED_INPUT_GLOW_{axis}_{direction}_COLOR" for axis in ("RX", "RY", "RZ") for direction in ("POS", "NEG")},
     ]
 
 
-def test_settings_panel_and_groups_are_independently_collapsible(controller):
-    app = create_app(controller)
-
-    def components(node):
-        if isinstance(node, (list, tuple)):
-            for child in node:
-                yield from components(child)
-        elif hasattr(node, "children"):
-            yield node
-            yield from components(node.children)
-
-    details = [item for item in components(app.layout) if item.__class__.__name__ == "Details"]
-    settings_panel = next(item for item in details if item.id == "settings-panel")
-    group_panels = [item for item in details if item.className == "settings-group"]
-
-    assert settings_panel.open is True
-    assert len(group_panels) == 3
-    assert all(item.open is False for item in group_panels)
-
-
-def test_connection_panel_collapses_on_connect_and_reopens_on_disconnect(controller):
-    app = create_app(controller)
-    client = app.server.test_client()
-    key = next(name for name in app.callback_map if "connection-panel.open" in name)
-
-    def invoke(status, is_open, previous_status):
-        return client.post("/_dash-update-component", json={
-            "output": key,
-            "outputs": [
-                {"id": "connection-panel", "property": "open"},
-                {"id": "connection-status-state", "property": "data"},
-            ],
-            "inputs": [{"id": "connection-status", "property": "children", "value": status}],
-            "state": [
-                {"id": "connection-panel", "property": "open", "value": is_open},
-                {"id": "connection-status-state", "property": "data", "value": previous_status},
-            ],
-            "changedPropIds": ["connection-status.children"],
-        })
-
-    connected = invoke("Connected: fake", True, "Disconnected")
-    assert connected.status_code == 200
-    assert connected.json["response"]["connection-panel"]["open"] is False
-
-    manually_reopened = invoke("Connected: fake", True, "Connected: fake")
-    assert manually_reopened.status_code == 200
-    assert "connection-panel" not in manually_reopened.json["response"]
-
-    disconnected = invoke("Disconnected", False, "Connected: fake")
-    assert disconnected.status_code == 200
-    assert disconnected.json["response"]["connection-panel"]["open"] is True
+def test_tooltips_name_every_protocol_command(controller):
+    codes = " ".join(str(item.children) for item in layout_items(controller) if item.__class__.__name__ == "Code")
+    for command in (
+        "IDENTIFY", "GET_SETTINGS", "GET_PARAMETER", "SET_PARAMETER", "TRY_PARAMETER", "START_CALIBRATION",
+        "GET_CALIBRATION_STATUS", "GET_CALIBRATION_DATA", "GET_SENSOR_DATA", "GET_HID_DATA",
+        "RESET_RUNTIME_DEFAULTS", "CLEAR_CALIBRATION CONFIRM", "FORMAT_KEEP_SETTINGS CONFIRM",
+        "FACTORY_RESET CONFIRM", "GET_CAPTURE_STATUS", "ENTER_CAPTURE_MODE", "EXIT_CAPTURE_MODE",
+    ):
+        assert command in codes
 
 
 def test_access_logs_suppress_success_but_keep_failures(monkeypatch):
@@ -504,6 +428,58 @@ def test_default_window_in_layout_is_one_minute(controller):
     assert find_window(layout) == 1
 
 
+def callback(app, output):
+    """Return the key and description of the callback that has an output, not counting duplicates."""
+    return next((key, meta) for key, meta in app.callback_map.items() if output in key and f"{output}@" not in key)
+
+
+def post(app, key, meta, trigger, inputs=(), state=()):
+    """Run a callback; `inputs` and `state` give values by component id, lists for pattern matching ids."""
+    inputs, state = dict(inputs), dict(state)
+
+    def fill(items, values):
+        filled = []
+        for item in items:
+            identifier = item["id"]
+            if identifier.startswith("{"):  # pattern matching: one entry per component
+                pattern = json.loads(identifier)["type"]
+                filled.append([
+                    {"id": {"type": pattern, "name": name}, "property": item["property"],
+                     "value": {"type": pattern, "name": name} if item["property"] == "id" else value}
+                    for name, value in values.get(pattern, {}).items()
+                ])
+            else:
+                filled.append({**item, "value": values.get(identifier)})
+        return filled
+
+    def outputs(text):
+        identifier, prop = text.rsplit(".", 1)
+        if identifier.startswith("{"):
+            pattern = json.loads(identifier)["type"]
+            return [{"id": {"type": pattern, "name": name}, "property": prop}
+                    for name in state.get(pattern, inputs.get(pattern, {}))]
+        return {"id": identifier, "property": prop}
+
+    names = [outputs(part) for part in key.strip(".").split("...")]
+    return app.server.test_client().post("/_dash-update-component", json={
+        "output": key, "outputs": names if key.startswith("..") else names[0],
+        "inputs": fill(meta["inputs"], inputs), "state": fill(meta["state"], state),
+        "changedPropIds": [trigger],
+    })
+
+
+def run_action(app, trigger, value=None, **state):
+    """Press a button of the action callback; returns its response."""
+    key, meta = callback(app, "action-result.data")
+    identifier, prop = trigger.rsplit(".", 1)
+    setting = {"setting": state.pop("setting", {})}
+    state = {name.replace("_", "-"): item for name, item in state.items()}
+    response = post(app, key, meta, trigger, {identifier: 1 if value is None else value},
+                    {**state, **setting})
+    assert response.status_code == 200, response.data
+    return response.json["response"]
+
+
 @pytest.mark.parametrize(
     ("seconds", "milliseconds"), [(0.1, 100), (0.2, 200), (2.5, 2500), (10, 10000)]
 )
@@ -511,116 +487,55 @@ def test_display_refresh_interval_matches_active_polling(controller, seconds, mi
     controller.call("connect", "fake")
     controller.call("monitor", True, seconds, 1)
     app = create_app(controller)
-    client = app.server.test_client()
-    key = next(name for name in app.callback_map if "telemetry-status" in name)
-    response = client.post("/_dash-update-component", json={
-        "output": key,
-        "outputs": [
-            {"id": "connection-status", "property": "children"},
-            {"id": "telemetry-status", "property": "children"},
-            {"id": "latest-values", "property": "children"},
-            {"id": "sensor-graph", "property": "figure"},
-            {"id": "hid-graph", "property": "figure"},
-            {"id": "display-tick", "property": "interval"},
-            {"id": "disconnect", "property": "disabled"},
-            {"id": "disconnect", "property": "style"},
-        ],
-        "inputs": [
-            {"id": "display-tick", "property": "n_intervals", "value": 1},
-            {"id": "action-status", "property": "children", "value": "Monitoring started"},
-            {"id": "resolved-theme", "property": "data", "value": "light"},
-            {"id": "hid-source", "property": "value", "value": "filtered"},
-        ],
-        "state": [],
-        "changedPropIds": ["action-status.children"],
-    })
-    assert response.status_code == 200
+    key, meta = callback(app, "telemetry-status.children")
+    response = post(app, key, meta, "display-tick.n_intervals",
+                    {"display-tick": 1, "resolved-theme": "light", "hid-source": "filtered"})
+    assert response.status_code == 200, response.data
     assert response.json["response"]["display-tick"]["interval"] == milliseconds
 
 
 def test_action_callback_reports_errors_and_reads_settings(controller):
     app = create_app(controller)
-    client = app.server.test_client()
-    key = next(name for name in app.callback_map if "action-status" in name)
-    meta = app.callback_map[key]
-    setting_id = {"type": "setting", "name": "LED_BRIGHTNESS"}
-    outputs = [
-        {"id": "action-status", "property": "children"},
-        {"id": "loaded-settings", "property": "data"},
-        [{"id": setting_id, "property": "value"}],
-        {"id": "download", "property": "data"},
-        {"id": "port", "property": "value"},
-    ]
+    result = run_action(app, "read-settings.n_clicks")["action-result"]["data"]
+    assert (result["section"], result["ok"]) == ("settings", False)
+    assert "Not connected" in result["text"]
 
-    def invoke(trigger, port=None, loaded=None, value=None):
-        inputs = [dict(item, value=1 if item["id"] == trigger else None) for item in meta["inputs"]]
-        state_values = [port, None, 1, 5, loaded, [setting_id], [value]]
-        state = [dict(item, value=value) for item, value in zip(meta["state"], state_values)]
-        return client.post("/_dash-update-component", json={
-            "output": key, "outputs": outputs, "inputs": inputs, "state": state,
-            "changedPropIds": [f"{trigger}.n_clicks"],
-        })
-
-    response = invoke("read-settings")
-    assert response.status_code == 200
-    assert "Not connected" in response.json["response"]["action-status"]["children"]
-    response = invoke("connect", "fake")
-    assert response.status_code == 200
-    assert response.json["response"]["loaded-settings"]["data"] == {"LED_BRIGHTNESS": 40}
+    response = run_action(app, "connect.n_clicks", port="fake")
+    assert response["action-result"]["data"]["ok"]
+    assert response["loaded-settings"]["data"] == {"LED_BRIGHTNESS": 40}
     assert controller._session.commands == ["settings"]
-    response = invoke("read-settings")
-    assert response.status_code == 200
-    assert response.json["response"]["loaded-settings"]["data"] == {"LED_BRIGHTNESS": 40}
-    response = invoke("apply-settings", loaded={"LED_BRIGHTNESS": 40}, value=45)
-    assert response.status_code == 200
-    assert response.json["response"]["loaded-settings"]["data"] == {"LED_BRIGHTNESS": 45}
+    assert run_action(app, "read-settings.n_clicks")["loaded-settings"]["data"] == {"LED_BRIGHTNESS": 40}
+
+    response = run_action(app, "apply-settings.n_clicks", loaded_settings={"LED_BRIGHTNESS": 40},
+                          setting={"LED_BRIGHTNESS": 45})
+    assert response["loaded-settings"]["data"] == {"LED_BRIGHTNESS": 45}
     assert controller._session.commands[-2:] == [("apply", {"LED_BRIGHTNESS": 45}), "settings"]
-    for trigger in ("calibration-status", "calibration-data"):
-        response = invoke(trigger)
-        assert response.status_code == 200
-        assert json.loads(response.json["response"]["action-status"]["children"]) == {
-            "action": "status" if trigger == "calibration-status" else "data"
-        }
-    assert controller._session.commands[-2:] == [
-        ("calibration", "status"), ("calibration", "data")
-    ]
+
+    for trigger, action in (("calibration-status", "status"), ("calibration-data", "data")):
+        result = run_action(app, f"{trigger}.n_clicks")["action-result"]["data"]
+        assert (result["section"], result["data"]) == ("calibration", {"action": action})
+    assert controller._session.commands[-2:] == [("calibration", "status"), ("calibration", "data")]
+
+
+def test_discard_restores_the_loaded_values_without_device_traffic(controller):
+    app = create_app(controller)
+    response = run_action(app, "discard-settings.n_clicks", loaded_settings={"LED_BRIGHTNESS": 40},
+                          setting={"LED_BRIGHTNESS": 45})
+    assert response[json.dumps({"name": "LED_BRIGHTNESS", "type": "setting"}, separators=(",", ":"))] == {"value": 40}
+    assert controller.snapshot()["port"] is None
 
 
 def test_color_picker_round_trips_device_rgb24_values(controller):
     controller._session_factory = ColorSession
     controller.call("connect", "fake")
     app = create_app(controller)
-    client = app.server.test_client()
-    key = next(name for name in app.callback_map if "action-status" in name)
-    meta = app.callback_map[key]
-    setting_id = {"type": "setting", "name": "LED_RUNNING_COLOR"}
-    outputs = [
-        {"id": "action-status", "property": "children"},
-        {"id": "loaded-settings", "property": "data"},
-        [{"id": setting_id, "property": "value"}],
-        {"id": "download", "property": "data"},
-        {"id": "port", "property": "value"},
-    ]
+    response = run_action(app, "read-settings.n_clicks", setting={"LED_RUNNING_COLOR": "#000000"})
+    assert response["loaded-settings"]["data"] == {"LED_RUNNING_COLOR": "AABBCC"}
+    assert "#AABBCC" in json.dumps(response)
 
-    def invoke(trigger, loaded, value):
-        inputs = [dict(item, value=1 if item["id"] == trigger else None) for item in meta["inputs"]]
-        state_values = ["fake", None, 1, 5, loaded, [setting_id], [value]]
-        state = [dict(item, value=value) for item, value in zip(meta["state"], state_values)]
-        return client.post("/_dash-update-component", json={
-            "output": key, "outputs": outputs, "inputs": inputs, "state": state,
-            "changedPropIds": [f"{trigger}.n_clicks"],
-        })
-
-    response = invoke("read-settings", None, "#000000")
-    assert response.status_code == 200
-    assert response.json["response"]["loaded-settings"]["data"] == {"LED_RUNNING_COLOR": "AABBCC"}
-    assert "#AABBCC" in json.dumps(response.json["response"])
-
-    response = invoke("apply-settings", {"LED_RUNNING_COLOR": "AABBCC"}, "#12abEf")
-    assert response.status_code == 200
-    assert controller._session.commands[-2:] == [
-        ("apply", {"LED_RUNNING_COLOR": "12ABEF"}), "settings"
-    ]
+    run_action(app, "apply-settings.n_clicks", loaded_settings={"LED_RUNNING_COLOR": "AABBCC"},
+               setting={"LED_RUNNING_COLOR": "#12abEf"})
+    assert controller._session.commands[-2:] == [("apply", {"LED_RUNNING_COLOR": "12ABEF"}), "settings"]
 
 
 def test_auto_connect_callback_updates_selected_port(controller, monkeypatch):
@@ -629,31 +544,81 @@ def test_auto_connect_callback_updates_selected_port(controller, monkeypatch):
     monkeypatch.setattr("cadmouse_gui.controller.probe_ports",
                         lambda candidates: [{"port": "settings", "status": "match"}])
     app = create_app(controller)
-    client = app.server.test_client()
-    key = next(name for name in app.callback_map if "action-status" in name)
-    meta = app.callback_map[key]
-    setting_id = {"type": "setting", "name": "LED_BRIGHTNESS"}
-    inputs = [dict(item, value=1 if item["id"] == "confirm-auto-connect" else None)
-              for item in meta["inputs"]]
-    state = [dict(item, value=value) for item, value in zip(
-        meta["state"], [None, None, 1, 5, None, [setting_id], [None]]
-    )]
-    response = client.post("/_dash-update-component", json={
-        "output": key,
-        "outputs": [
-            {"id": "action-status", "property": "children"},
-            {"id": "loaded-settings", "property": "data"},
-            [{"id": setting_id, "property": "value"}],
-            {"id": "download", "property": "data"},
-            {"id": "port", "property": "value"},
-        ],
-        "inputs": inputs, "state": state, "changedPropIds": ["confirm-auto-connect.submit_n_clicks"],
-    })
-    assert response.status_code == 200
-    assert response.json["response"]["port"]["value"] == "settings"
-    assert response.json["response"]["loaded-settings"]["data"] == {"LED_BRIGHTNESS": 40}
+    response = run_action(app, "confirm-auto-connect.submit_n_clicks", setting={"LED_BRIGHTNESS": None})
+    assert response["port"]["value"] == "settings"
+    assert response["loaded-settings"]["data"] == {"LED_BRIGHTNESS": 40}
     assert controller.snapshot()["port"] == "settings"
     assert controller._session.commands == ["settings"]
+
+
+def test_unsaved_changes_are_counted_and_marked(controller):
+    app = create_app(controller)
+    key, meta = callback(app, "unsaved-bar.style")
+
+    def mark(value):
+        response = post(app, key, meta, "loaded-settings.data",
+                        {"setting": {"LED_BRIGHTNESS": value}, "loaded-settings": {"LED_BRIGHTNESS": 40}},
+                        {"setting": {"LED_BRIGHTNESS": None}, "field": {"LED_BRIGHTNESS": None}})
+        assert response.status_code == 200, response.data
+        return json.dumps(response.json["response"])
+
+    assert "1 unsaved change" in mark(45) and "setting-field unsaved" in mark(45)
+    assert "0 unsaved changes" in mark(40) and "unsaved\\\"" not in mark(40)
+
+
+@pytest.mark.parametrize(("connected", "locked"), [(False, True), (True, False)])
+def test_buttons_that_need_the_device_are_disabled_without_it(controller, connected, locked):
+    if connected:
+        controller.call("connect", "fake")
+    app = create_app(controller)
+    key, meta = callback(app, "read-settings.disabled")
+    response = post(app, key, meta, "capture-tick.n_intervals")
+    assert response.status_code == 200, response.data
+    response = response.json["response"]
+    assert response["read-settings"]["disabled"] is locked
+    assert response["maintenance-factory-reset"]["disabled"] is locked
+    assert response["auto-connect"]["disabled"] is connected
+    assert response["disconnect"]["disabled"] is not connected
+    assert response["settings-why"]["children"] == ("Needs a connection." if locked else "")
+
+
+def test_activity_log_pairs_replies_and_keeps_polling_apart():
+    log = ActivityLog()
+    for index in range(60):
+        log.add(">", f"SET_PARAMETER AXIS_LIMIT={index}")
+        log.add("<", f"OK AXIS_LIMIT={index}")
+    log.add(">", "GET_HID_DATA")
+    log.add("<", "OK hid_valid=0")
+
+    entries = log.entries()
+    assert len(entries) == 50
+    assert entries[0]["sent"] == "SET_PARAMETER AXIS_LIMIT=59" and entries[0]["received"] == "OK AXIS_LIMIT=59"
+    assert log.entries(polling=True)[0]["sent"] == "GET_HID_DATA"
+
+
+def test_activity_log_follows_only_its_own_thread():
+    seen = []
+    handler = follow_transport(threading.get_ident(), lambda *line: seen.append(line))
+    logger = logging.getLogger("cadmouse.transport")
+    try:
+        logger.debug("> %s", "IDENTIFY")
+        other = threading.Thread(target=logger.debug, args=("> %s", "OTHER"))
+        other.start()
+        other.join()
+    finally:
+        logger.removeHandler(handler)
+    assert seen == [(">", "IDENTIFY")]
+
+
+@pytest.mark.parametrize("seconds", [0.8, 1.2, 3.2])
+def test_shown_move_reaches_its_direction(seconds):
+    assert move_output("press", seconds) == [0.0, 0.0, -1.0, 0.0, 0.0, 0.0]
+
+
+def test_recent_sessions_are_listed_newest_first(tmp_path):
+    for name in ("limits-1.csv", "limits-2.csv", "capture-3.csv"):
+        (tmp_path / name).write_text("")
+    assert [option["label"] for option in recent_sessions(tmp_path)] == ["limits-2.csv", "limits-1.csv"]
 
 
 def test_poll_reports_no_data_without_inventing_values(controller):
@@ -691,6 +656,74 @@ def test_discovery_identifies_the_port_or_explains_why_not(controller, monkeypat
     probe.assert_not_called()
 
 
-def test_response_curve_is_listed_right_after_isolation_in_motion_settings():
-    motion = [name for name in PARAMETER_TYPES if setting_group(name) == "Motion and filtering"]
-    assert motion[motion.index("ISOLATION_POWER") + 1] == "RESPONSE_CURVE_POWER"
+def test_response_curve_is_listed_right_after_isolation_in_the_feel_settings():
+    feel = [name for name in PARAMETER_TYPES if setting_group(name) == "Feel"]
+    assert feel[feel.index("ISOLATION_POWER") + 1] == "RESPONSE_CURVE_POWER"
+
+
+@pytest.mark.parametrize(("name", "value", "shown"), [
+    ("moment_1", "0.18000001", "0.1800 A·m²"),
+    ("offset_z", "-0.25000000", "-0.250 mm"),
+    ("offset_rz", "0.03490659", "2.000°"),
+    ("samples", "100", "100"),
+    ("at_limit", "none", "none"),
+])
+def test_calibration_values_carry_units(name, value, shown):
+    assert calibration_value(name, value) == shown
+
+
+def test_sleep_timeout_is_edited_in_seconds_and_sent_in_milliseconds():
+    name = "RUNNING_STATE_INACTIVITY_TIMEOUT_MS"
+    assert setting_value_to_control(name, 60000) == 60
+    assert setting_value_to_control(name, 1500) == 1.5
+    assert setting_value_from_control(name, 1.5) == 1500
+    assert setting_value_from_control(name, 0) == 0
+    assert setting_value_to_control(name, None) is None
+
+
+@pytest.mark.parametrize("name", ["ISOLATION_POWER", "RESPONSE_CURVE_POWER"])
+def test_powers_step_in_halves_within_their_range(name):
+    control = setting_control(name, "float")
+    assert (control.min, control.max, control.step) == (0.5, 5.0, 0.5)
+
+
+def test_capture_plots_share_axis_colors_and_give_each_sensor_one_hue():
+    traces = capture_figure([])["data"]
+    raw, pose, output = traces[:9], traces[9:15], traces[15:]
+
+    assert [trace["line"]["color"] for trace in pose] == [trace["line"]["color"] for trace in output]
+    assert len({trace["line"]["color"] for trace in pose}) == 6
+    for sensor in range(3):
+        lines = [trace["line"] for trace in raw[3 * sensor:3 * sensor + 3]]
+        assert len({line["color"] for line in lines}) == 1
+        assert [line["dash"] for line in lines] == ["solid", "dash", "dot"]
+
+
+def test_only_a_finished_recording_can_be_deleted(controller, tmp_path):
+    session = CaptureSession(controller)
+    with pytest.raises(RuntimeError, match="no finished recording"):
+        session.discard()
+    path = tmp_path / "run.csv"
+    path.write_text("x")
+    path.with_suffix(".json").write_text("{}")
+    session._state.update(kind="limits", state="finished", path=path)
+    assert session.last_recording() is None
+    session._state.update(kind="capture")
+    assert session.discard() == path
+    assert not path.exists() and not path.with_suffix(".json").exists()
+    assert session.last_recording() is None
+
+
+def test_finished_limit_session_fills_the_field_only_once(controller, tmp_path):
+    session = CaptureSession(controller)
+    session._state.update(kind="limits", state="finished", path=tmp_path / "limits-1.csv", run=3)
+    app = create_app(controller, session)
+    key, meta = callback(app, "limits-move.children")
+
+    def tick(filled):
+        response = post(app, key, meta, "capture-tick.n_intervals", state={"limits-filled": filled})
+        assert response.status_code == 200, response.data
+        return response.json["response"]
+
+    assert tick(None)["limits-session"]["value"] == str(tmp_path / "limits-1.csv")
+    assert "limits-session" not in tick(3)

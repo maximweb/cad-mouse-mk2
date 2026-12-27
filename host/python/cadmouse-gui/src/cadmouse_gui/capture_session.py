@@ -103,6 +103,12 @@ class CaptureSession:
             running = self._state["kind"] == "try" and self._state["state"] in ("starting", "recording", "stopping")
             return {"running": running, "scene": self._state["scene"]}
 
+    def prompted_move(self):
+        """Return the move a limit session is asking for, or None."""
+        with self._lock:
+            guided = self._state["kind"] == "limits" and self._state["state"] == "recording"
+            return self._state["guide"]["move"] if guided and not self._state["guide"]["reviewing"] else None
+
     def _start(self, kind, path, duration, rounds):
         path = Path(path).expanduser() if path else default_path(kind)
         if path.suffix.lower() != ".csv":
@@ -132,6 +138,32 @@ class CaptureSession:
 
     def _running(self):
         return self._thread is not None and self._thread.is_alive()
+
+    def last_recording(self):
+        """Return the file of the recording that just ended, or None; limit sessions are not offered."""
+        with self._lock:
+            path = self._state["path"]
+            ended = self._state["kind"] == "capture" and self._state["state"] in ("finished", "failed")
+            return path if ended and not self._running() and path.exists() else None
+
+    def discard(self):
+        """Delete the recording that just ended, with its description.
+
+        Returns:
+            The path of the deleted CSV file.
+
+        Raises:
+            RuntimeError: There is no finished recording to delete.
+        """
+        path = self.last_recording()
+        if path is None:
+            raise RuntimeError("There is no finished recording to delete")
+        path.unlink()
+        manifest_path_for(path).unlink(missing_ok=True)
+        with self._lock:
+            self._frames.clear()
+            self._state = _new_state()
+        return path
 
     def stop(self):
         """Ask a running recording to end; the device then returns to normal mode."""
@@ -220,6 +252,11 @@ class CaptureSession:
                     continue
                 if message[0] in ("trial", "scene"):
                     self._on_live(*message)
+                    continue
+                if message[0] == "log":
+                    activity = getattr(self._controller, "activity", None)
+                    if activity is not None:
+                        activity.add(*message[1:])
                     continue
                 if message[0] == "event":
                     self._on_event(message[1])

@@ -77,6 +77,9 @@
             }
         }
 
+        if (!scene.output) {
+            return;  // a move shown by the limit search has no values to list
+        }
         context.font = "16px system-ui, sans-serif";
         context.textBaseline = "middle";
         BARS.forEach(([label, axis, negative, positive], row) => {
@@ -124,5 +127,24 @@
         setTimeout(update, delay);
     }
 
+    // The limit search shows the asked move, played over and over.
+    async function showMove() {
+        const canvas = document.getElementById("limits-canvas");
+        let delay = 500;
+        if (canvas && canvas.offsetParent !== null) {
+            try {
+                const { scene } = await (await fetch("limits/scene", { cache: "no-store" })).json();
+                if (scene) {
+                    draw(canvas, { ...scene, sides: [], stopped: [] }, true);
+                    delay = 40;
+                }
+            } catch (error) {
+                delay = 1000;
+            }
+        }
+        setTimeout(showMove, delay);
+    }
+
     update();
+    showMove();
 })();

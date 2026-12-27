@@ -1,123 +1,37 @@
-"""Local Dash dashboard for settings, calibration, and diagnostic snapshots."""
+"""Local Dash dashboard: the frame around the pages, and what they share."""
 
-import base64
-import binascii
-import json
 from pathlib import Path
-import math
-from datetime import datetime, timedelta, timezone
+import time
 
 from dash import ALL, Dash, Input, Output, State, ctx, dcc, html, no_update
 from flask import jsonify
-import plotly.graph_objects as go
-from plotly.subplots import make_subplots
 from werkzeug.serving import WSGIRequestHandler
 
-from cadmouse import limits
-from cadmouse.settings import PARAMETER_TYPES
+from cadmouse import limits, view
+
+from . import actions
 from .capture_session import DEFAULT_FOLDER, CaptureSession
-from .capture_view import capture_figure, capture_section, capture_status
-from .controller import DeviceController, MAX_POLL_INTERVAL_SECONDS, MIN_POLL_INTERVAL_SECONDS
-from .limits_view import guide_text, limits_section, suggestion_table
-from .try_view import changed_powers, try_section, try_status
+from .capture_view import capture_figure, capture_status
+from .controller import DeviceController
+from .device import MAINTENANCE, device_page
+from .limits_view import guide_text, suggestion_table
+from .monitor import monitor_page
+from .overview import PAGE_SUMMARIES, overview_page, settings_snapshot
+from .plots import graph, live_values
+from .settings_page import setting_value_from_control, settings_page
+from .try_view import changed_powers, try_status
+from .tune import tune_page
 
-
-SETTING_METADATA = {
-    "LED_BRIGHTNESS": (
-        "Steady LED brightness",
-        "Base brightness for permanent LED effects (0–255).",
-    ),
-    "LED_USE_INPUT_GLOW_EFFECT": (
-        "Motion glow",
-        "Enable movement-based brightness feedback during normal running.",
-    ),
-    "LED_MASTER_ENABLED": (
-        "LED output",
-        "Enable permanent LED colors and motion glow. Status indications remain dim; HID reports can also change this setting.",
-    ),
-    "LED_STATUS_DIM_BRIGHTNESS": (
-        "Dim status brightness",
-        "Brightness for status indications and temporary animations when LED output is disabled (0–255).",
-    ),
-    "LED_RUNNING_COLOR": (
-        "Calibrated running color",
-        "LED color while running with calibration.",
-    ),
-    "LED_RUNNING_WITHOUT_CALIBRATION_COLOR": (
-        "Uncalibrated running color",
-        "LED color while running without calibration.",
-    ),
-    "LED_INPUT_GLOW_COLOR": (
-        "Single Glow color",
-        "Shared color used when Glow color mode is set to Single color.",
-    ),
-    "LED_INPUT_GLOW_USE_AXIS_COLORS": (
-        "Glow color mode",
-        "Choose one shared Glow color or the 12 signed-axis colors. Contributions always blend in axis-color mode.",
-    ),
-    **{
-        f"LED_INPUT_GLOW_{axis}_{direction}_COLOR": (
-            f"{axis}{'+' if direction == 'POS' else '-'} motion color",
-            f"Color used for normalized {('positive' if direction == 'POS' else 'negative')} {axis} motion.",
-        )
-        for axis in ("X", "Y", "Z", "RX", "RY", "RZ")
-        for direction in ("POS", "NEG")
-    },
-    "LED_INPUT_GLOW_MIN_BRIGHTNESS": (
-        "Motion glow minimum",
-        "Lowest brightness during motion glow (0–255).",
-    ),
-    "LED_INPUT_GLOW_MAX_BRIGHTNESS": (
-        "Motion glow maximum",
-        "Highest brightness during motion glow (0–255).",
-    ),
-    "DEADZONE_TRANSLATION_THRESHOLD": (
-        "Translation deadzone",
-        "Ignore small normalized X/Y/Z movement below this magnitude (0–0.95).",
-    ),
-    "DEADZONE_ROTATION_THRESHOLD": (
-        "Rotation deadzone",
-        "Ignore small normalized Rx/Ry/Rz movement below this magnitude (0–0.95).",
-    ),
-    "ISOLATION_POWER": (
-        "Motion isolation",
-        "Emphasize dominant motion and suppress smaller secondary axes (0.5–5 in steps of 0.5; 1 is off).",
-    ),
-    "RESPONSE_CURVE_POWER": (
-        "Response curve",
-        "How output rises with deflection (0.5–5 in steps of 0.5; 1 is linear, higher is flatter near the center).",
-    ),
-    "EKF_PROCESS_NOISE_STD": (
-        "EKF process noise",
-        "Higher values respond faster to model changes but add noise.",
-    ),
-    "EKF_SENSOR_NOISE_STD": (
-        "EKF sensor noise",
-        "Higher values make output smoother and reduce trust in sensor readings.",
-    ),
-    "RUNNING_STATE_INACTIVITY_TIMEOUT_MS": (
-        "Inactivity sleep timeout",
-        "Milliseconds of inactivity before sleep; 0 disables inactivity sleep.",
-    ),
-    "AXIS_LIMIT": (
-        "HID axis limit",
-        "Clamp each HID output axis to this magnitude (1–350).",
-    ),
-    **{
-        f"NORMALIZATION_{axis}_{bound}": (
-            f"{axis.title()}{'+' if bound == 'MAX' else '−'} "
-            f"{'translation' if axis in 'XYZ' else 'rotation'} range",
-            f"{'Positive' if bound == 'MAX' else 'Negative'} {axis.title()} "
-            f"{'travel' if axis in 'XYZ' else 'rotation'} needed to reach normalized "
-            f"{'+1' if bound == 'MAX' else '-1'} ({'mm' if axis in 'XYZ' else 'degrees'}).",
-        )
-        for axis in ("X", "Y", "Z", "RX", "RY", "RZ")
-        for bound in ("MAX", "MIN")
-    },
-}
-MOTION_AXIS_GROUPS = (
-    ("Translation", (("X", "X"), ("Y", "Y"), ("Z", "Z"))),
-    ("Rotation", (("RX", "Rx"), ("RY", "Ry"), ("RZ", "Rz"))),
+PAGES = ("overview", "device", "settings", "monitor", "tune")
+_ACTIVITIES = {"capture": "recording", "limits": "limit search", "try": "try view"}
+_RUNNING = ("starting", "recording", "stopping")
+# Seconds for one repetition of the move shown during a limit session, and the parts of it
+# spent going out and held there.
+_MOVE_CYCLE, _MOVE_OUT, _MOVE_HELD = 2.4, 0.8, 0.8
+# Buttons that need the settings port; the others work without a connection.
+_DEVICE_BUTTONS = (
+    "read-settings", "download-settings", "upload-button", "apply-settings", "calibration-status",
+    "calibration-data", "calibration-start", *[f"maintenance-{action}" for action in MAINTENANCE], "monitor-start",
 )
 
 
@@ -129,601 +43,105 @@ class DashboardRequestHandler(WSGIRequestHandler):
             super().log_request(code, size)
 
 
-def setting_group(name):
-    """Return a display group for a runtime setting."""
-    if name.startswith("LED_"):
-        return "LED"
-    if name.startswith(("NORMALIZATION_", "DEADZONE_", "ISOLATION_", "RESPONSE_", "EKF_", "AXIS_")):
-        return "Motion and filtering"
-    return "Power"
+def field_class(name):
+    """Return the class of a setting's wrapper, which depends on where it is placed."""
+    if name.startswith("NORMALIZATION_"):
+        return "normalization-setting"
+    if name.startswith("LED_INPUT_GLOW_") and name.endswith(("_POS_COLOR", "_NEG_COLOR")):
+        return "led-palette-control"
+    return "setting-field"
 
 
-def setting_control(name, kind):
-    """Create a setting input using its device type."""
-    identifier = {"type": "setting", "name": name}
-    if name == "LED_INPUT_GLOW_USE_AXIS_COLORS":
-        return dcc.RadioItems(
-            id=identifier,
-            options=[
-                {"label": "Single color", "value": False},
-                {"label": "12 axis colors", "value": True},
-            ],
-            inline=True, className="boolean-toggle color-mode-toggle",
-        )
-    if kind == "bool":
-        return dcc.RadioItems(
-            id=identifier, options=[{"label": "Off", "value": False}, {"label": "On", "value": True}],
-            inline=True, className="boolean-toggle",
-        )
-    if kind == "rgb24":
-        return dcc.Input(
-            id=identifier, type="color", value="#000000", className="color-picker",
-        )
-    return dcc.Input(id=identifier, type="number", debounce=True)
-
-
-def setting_tooltip(name):
-    """Return a concise description and the matching wire-protocol commands."""
-    _, description = SETTING_METADATA[name]
-    return (
-        f"{description}\n"
-        f"GET_PARAMETER {name}\n"
-        f"SET_PARAMETER {name}=<value>"
-    )
-
-
-def setting_help(name):
-    """Create the existing description and protocol-command tooltip for a setting."""
-    _, description = SETTING_METADATA[name]
-    return html.Details([
-        html.Summary("?", title="Show setting details", **{"aria-label": "Setting details"}),
-        html.Div([
-            html.P(description),
-            html.Code(f"GET_PARAMETER {name}"),
-            html.Code(f"SET_PARAMETER {name}=<value>"),
-        ], className="setting-tooltip-content"),
-    ], className="setting-help")
-
-
-def setting_field(name, kind):
-    """Create one labeled setting control with protocol details on hover."""
-    label, _ = SETTING_METADATA[name]
-    return html.Div([
-        html.Div([
-            html.Label(label),
-            setting_help(name),
-        ], className="setting-heading"),
-        setting_control(name, kind),
-    ], className="setting-field")
-
-
-def normalization_control_cell(name):
-    """Create a compact, accessibly labeled normalization input with its tooltip."""
-    label, _ = SETTING_METADATA[name]
-    return html.Div([
-        html.Label([
-            setting_control(name, PARAMETER_TYPES[name]),
-            html.Span(label, className="visually-hidden"),
-        ], className="normalization-input-label"),
-        setting_help(name),
-    ], className="normalization-setting")
-
-
-def motion_settings_fields():
-    """Group directional normalization values into compact translation and rotation tables."""
-    normalization_groups = []
-    normalization_names = set()
-    for title, axes in MOTION_AXIS_GROUPS:
-        rows = []
-        for axis, label in axes:
-            positive = f"NORMALIZATION_{axis}_MAX"
-            negative = f"NORMALIZATION_{axis}_MIN"
-            normalization_names.update((positive, negative))
-            rows.append(html.Tr([
-                html.Th(label, scope="row"),
-                html.Td(normalization_control_cell(positive)),
-                html.Td(normalization_control_cell(negative)),
-            ]))
-        normalization_groups.append(html.Div([
-            html.H3(title),
-            html.Table([
-                html.Thead(html.Tr([
-                    html.Th("Axis", scope="col"),
-                    html.Th("Positive (+)", scope="col"),
-                    html.Th("Negative (−)", scope="col"),
-                ])),
-                html.Tbody(rows),
-            ], className="normalization-table"),
-        ], className="normalization-group"))
-
-    other_fields = [
-        setting_field(name, kind)
-        for name, kind in PARAMETER_TYPES.items()
-        if setting_group(name) == "Motion and filtering" and name not in normalization_names
-    ]
-    return [
-        html.Div(normalization_groups, className="normalization-groups"),
-        html.Div(other_fields, className="motion-extra-settings"),
-    ]
-
-
-def led_palette_control_cell(name):
-    """Create a compact, accessibly labeled palette picker with protocol details."""
-    label, _ = SETTING_METADATA[name]
-    return html.Div([
-        html.Label([
-            setting_control(name, PARAMETER_TYPES[name]),
-            html.Span(label, className="visually-hidden"),
-        ], className="led-palette-input-label"),
-        setting_help(name),
-    ], className="led-palette-control")
-
-
-def led_palette_group(title, axes):
-    """Create a plus/minus color table for one motion family."""
-    rows = []
-    for axis, label in axes:
-        positive = f"LED_INPUT_GLOW_{axis}_POS_COLOR"
-        negative = f"LED_INPUT_GLOW_{axis}_NEG_COLOR"
-        rows.append(html.Tr([
-            html.Th(label, scope="row"),
-            html.Td(led_palette_control_cell(positive)),
-            html.Td(led_palette_control_cell(negative)),
-        ]))
-    return html.Div([
-        html.H4(title),
-        html.Table([
-            html.Thead(html.Tr([
-                html.Th("Axis", scope="col"),
-                html.Th("Positive (+)", scope="col"),
-                html.Th("Negative (−)", scope="col"),
-            ])),
-            html.Tbody(rows),
-        ], className="led-axis-color-table"),
-    ], className="led-axis-palette-group")
-
-
-def led_settings_fields():
-    """Arrange LED controls by master output, running colors, and Motion Glow."""
-    palette_groups = [
-        led_palette_group(title, axes)
-        for title, axes in MOTION_AXIS_GROUPS
-    ]
-    return [
-        html.Div([
-            html.H3("LED output"),
-            html.Div([
-                setting_field("LED_MASTER_ENABLED", PARAMETER_TYPES["LED_MASTER_ENABLED"]),
-                setting_field("LED_BRIGHTNESS", PARAMETER_TYPES["LED_BRIGHTNESS"]),
-                setting_field("LED_STATUS_DIM_BRIGHTNESS", PARAMETER_TYPES["LED_STATUS_DIM_BRIGHTNESS"]),
-            ], className="led-output-controls"),
-            html.Div([
-                html.H4("Running colors"),
-                setting_field("LED_RUNNING_COLOR", PARAMETER_TYPES["LED_RUNNING_COLOR"]),
-                setting_field(
-                    "LED_RUNNING_WITHOUT_CALIBRATION_COLOR",
-                    PARAMETER_TYPES["LED_RUNNING_WITHOUT_CALIBRATION_COLOR"],
-                ),
-            ], className="led-running-colors"),
-        ], className="led-hierarchy-section"),
-        html.Div([
-            html.H3("Motion Glow"),
-            html.Div([
-                setting_field("LED_USE_INPUT_GLOW_EFFECT", PARAMETER_TYPES["LED_USE_INPUT_GLOW_EFFECT"]),
-            ], className="led-glow-controls"),
-            html.Div([
-                html.H4("Shared brightness"),
-                html.Div([
-                    setting_field(
-                        "LED_INPUT_GLOW_MIN_BRIGHTNESS",
-                        PARAMETER_TYPES["LED_INPUT_GLOW_MIN_BRIGHTNESS"],
-                    ),
-                    setting_field(
-                        "LED_INPUT_GLOW_MAX_BRIGHTNESS",
-                        PARAMETER_TYPES["LED_INPUT_GLOW_MAX_BRIGHTNESS"],
-                    ),
-                ], className="led-glow-brightness-controls"),
-            ], className="led-glow-brightness"),
-            html.Div([
-                html.H4("Glow colors"),
-                html.P("The selected mode is active; values in the other mode are retained."),
-                setting_field(
-                    "LED_INPUT_GLOW_USE_AXIS_COLORS",
-                    PARAMETER_TYPES["LED_INPUT_GLOW_USE_AXIS_COLORS"],
-                ),
-                html.Div([
-                    html.Div([
-                        html.H5("Single-color mode"),
-                        setting_field("LED_INPUT_GLOW_COLOR", PARAMETER_TYPES["LED_INPUT_GLOW_COLOR"]),
-                    ], className="led-color-option"),
-                    html.Div([
-                        html.H5("Signed-axis palette"),
-                        html.Div(palette_groups, className="led-axis-palette-groups"),
-                    ], className="led-color-option"),
-                ], className="led-color-options"),
-            ], className="led-glow-colors"),
-        ], className="led-hierarchy-section led-motion-glow"),
-    ]
-
-
-def setting_value_from_control(name, value):
-    """Convert a dashboard control value to the device's setting representation."""
-    if PARAMETER_TYPES[name] != "rgb24" or value is None:
-        return value
-    digits = value[1:] if isinstance(value, str) and value.startswith("#") else ""
-    if len(digits) != 6 or any(character not in "0123456789abcdefABCDEF" for character in digits):
-        raise ValueError(f"{name} must be a six-digit color.")
-    return digits.upper()
-
-
-def setting_value_to_control(name, value):
-    """Convert a device setting value to the dashboard control representation."""
-    if PARAMETER_TYPES[name] == "rgb24" and value is not None:
-        digits = value if isinstance(value, str) else ""
-        if len(digits) != 6 or any(character not in "0123456789abcdefABCDEF" for character in digits):
-            raise ValueError(f"{name} must be six hexadecimal characters (RRGGBB).")
-        return f"#{digits.upper()}"
-    return value
-
-
-def graph(history, source, theme="light", hid_source="filtered"):
-    """Create a plot of sampled snapshots without treating missing axes as zero."""
-    plot_colors = {
-        "light": {
-            "paper": "#f4f6f8", "plot": "#ffffff", "text": "#26313d",
-            "muted": "#657382", "frame": "#9aa6b2", "grid": "#e1e6eb",
-            "series": {"x": "#527f9f", "y": "#b86f69", "z": "#638873"},
-        },
-        "dark": {
-            "paper": "#20262e", "plot": "#292f38", "text": "#e6eaf0",
-            "muted": "#a9b4c0", "frame": "#697684", "grid": "#39434e",
-            "series": {"x": "#83afd0", "y": "#d18c85", "z": "#8bb79a"},
-        },
-    }["dark" if theme == "dark" else "light"]
-    if source == "sensor":
-        keys = [f"s{index}_{axis}" for index in (1, 2, 3) for axis in "xyz"]
-        title, units = "Raw sensors", "mT"
-        figure = make_subplots(rows=1, cols=3, shared_yaxes=True,
-                               subplot_titles=("Sensor 1", "Sensor 2", "Sensor 3"))
+def move_output(move, seconds):
+    """Return the six values that show a move at a moment of its repetition."""
+    _, axis, sign = limits.MOVES[move]
+    phase = seconds % _MOVE_CYCLE
+    if phase < _MOVE_OUT:
+        amount = phase / _MOVE_OUT
+    elif phase < _MOVE_OUT + _MOVE_HELD:
+        amount = 1.0
     else:
-        keys = [f"{hid_source}_{axis}" for axis in ("x", "y", "z", "rx", "ry", "rz")]
-        title, units = (
-            ("Filtered axes", "normalized value")
-            if hid_source == "filtered"
-            else ("Queued HID axes", "HID report value")
-        )
-        figure = go.Figure()
-    shown_axes = set()
-    plotted_sensor_columns = set()
-    sample_times = [sample["time"] for _, sample in history]
-    for key in keys:
-        points = []
-        for _, sample in history:
-            values = sample["values"]
-            age_key = "sample_age_ms" if source == "sensor" else (
-                "hid_age_ms" if key.startswith("hid_") else "filtered_age_ms"
-            )
-            try:
-                value = (
-                    float(values[key])
-                    if not key.startswith("hid_") or values.get("hid_valid") == "1"
-                    else None
-                )
-                if value is not None and not math.isfinite(value):
-                    value = None
-            except (KeyError, TypeError, ValueError):
-                value = None
-            points.append((sample["time"], value, [
-                values.get(age_key, "unknown"), values.get("state", "unknown"),
-                values.get("sensor_status", "n/a"),
-            ]))
-        if any(point[1] is not None for point in points):
-            trace = go.Scattergl(
-                x=[point[0] for point in points], y=[point[1] for point in points],
-                customdata=[point[2] for point in points],
-                hovertemplate="%{x}<br>%{y}<br>age: %{customdata[0]} ms"
-                              "<br>state: %{customdata[1]}<br>sensor status: %{customdata[2]}<extra>%{fullData.name}</extra>",
-                name=key, uid=key, mode="lines", connectgaps=False,
-            )
-            if source == "sensor":
-                axis = key[-1]
-                trace.update(name=axis.upper(), legendgroup=axis, showlegend=axis not in shown_axes,
-                             line={"color": plot_colors["series"][axis]})
-                shown_axes.add(axis)
-                column = int(key[1])
-                figure.add_trace(trace, row=1, col=column)
-                plotted_sensor_columns.add(column)
-            else:
-                axis = key.rsplit("_", 1)[1]
-                trace.update(name=axis.upper() if len(axis) == 1 else axis.title())
-                figure.add_trace(trace)
-    if source == "sensor":
-        for column in (1, 2, 3):
-            if column not in plotted_sensor_columns:
-                figure.add_trace(go.Scattergl(
-                    x=sample_times, y=[None] * len(sample_times), mode="lines",
-                    showlegend=False, hoverinfo="skip",
-                ), row=1, col=column)
-    elif not figure.data:
-        figure.add_trace(go.Scattergl(
-            x=sample_times, y=[None] * len(sample_times), mode="lines",
-            showlegend=False, hoverinfo="skip",
-        ))
-    empty_range_end = datetime.now(timezone.utc).replace(second=0, microsecond=0)
-    empty_time_range = [
-        (empty_range_end - timedelta(minutes=1)).isoformat(),
-        empty_range_end.isoformat(),
-    ]
-    figure.update_layout(
-        title=title, yaxis_title=units,
-        paper_bgcolor=plot_colors["paper"], plot_bgcolor=plot_colors["plot"],
-        font={"color": plot_colors["text"]},
-        legend={
-            "font": {"color": plot_colors["text"]},
-            "bgcolor": plot_colors["plot"],
-            "bordercolor": plot_colors["frame"],
-            "borderwidth": 1,
-            "orientation": "h", "x": 0, "xanchor": "left",
-            "y": 1, "yanchor": "top",
-        },
-        uirevision=f"{source}-{hid_source}-{'data' if history else 'empty'}",
-        template="plotly_dark" if theme == "dark" else "plotly_white",
-    )
-    axis_style = {
-        "showline": True,
-        "mirror": True,
-        "linewidth": 1,
-        "linecolor": plot_colors["frame"],
-        "ticks": "inside",
-        "ticklen": 6,
-        "tickwidth": 1,
-        "tickcolor": plot_colors["frame"],
-        "tickfont": {"color": plot_colors["muted"]},
-        "gridcolor": plot_colors["grid"],
-        "zerolinecolor": plot_colors["grid"],
-        "minor": {
-            "ticks": "inside", "ticklen": 3, "tickcolor": plot_colors["frame"],
-            "showgrid": False,
-        },
+        amount = (_MOVE_CYCLE - phase) / (_MOVE_CYCLE - _MOVE_OUT - _MOVE_HELD)
+    output = [0.0] * 6
+    output[axis] = sign * amount
+    return output
+
+
+def recent_sessions(folder=DEFAULT_FOLDER):
+    """Return dropdown options for the newest limit sessions."""
+    paths = sorted(Path(folder).glob("limits-*.csv"), reverse=True)[:20]
+    return [{"label": path.name, "value": str(path)} for path in paths]
+
+
+def _theme_control():
+    return html.Div([
+        html.Button(icon, id=f"theme-{name}", type="button", title=title, className="theme-option",
+                    **{"aria-label": f"{name.title()} theme", "aria-pressed": name == "auto"})
+        for name, icon, title in (("auto", "◐", "Auto: follow the system"), ("light", "☼", "Light theme"),
+                                  ("dark", "☾", "Dark theme"))
+    ], className="theme-control", role="group", **{"aria-label": "Color theme"})
+
+
+def _layout():
+    contents = {
+        "overview": overview_page(), "device": device_page(), "settings": settings_page(),
+        "monitor": monitor_page(), "tune": tune_page(),
     }
-    figure.update_xaxes(
-        type="date",
-        range=empty_time_range if not history else None,
-        tickformat="%H:%M:%S", tickangle=0, nticks=6,
-        automargin=True, **axis_style,
-    )
-    if source == "sensor":
-        figure.update_xaxes(title_text="Time", row=1, col=2)
-    else:
-        figure.update_xaxes(title_text="Time")
-    figure.update_yaxes(automargin=True, **axis_style)
-    return figure
-
-
-def live_values(latest, latest_at):
-    """Render compact readings while distinguishing missing data from zero."""
-    sensor = latest.get("sensor", {})
-    hid = latest.get("hid", {})
-    missing = "—"
-    cell_style = {"padding": "0.15rem 0.6rem", "textAlign": "right", "whiteSpace": "nowrap"}
-
-    def row(label, values):
-        return html.Tr([html.Th(label, style={"textAlign": "left", "paddingRight": "0.6rem"})] +
-                       [html.Td(value, style=cell_style) for value in values])
-
-    def table(headers, rows):
-        return html.Table([
-            html.Thead(row("", headers)),
-            html.Tbody([row(label, values) for label, values in rows]),
-        ], style={"borderCollapse": "collapse", "fontVariantNumeric": "tabular-nums"})
-
-    raw_table = table(("X", "Y", "Z"), [
-        (f"Sensor {index}", [sensor.get(f"s{index}_{axis}", missing) for axis in "xyz"])
-        for index in (1, 2, 3)
-    ])
-    axes = ("x", "y", "z", "rx", "ry", "rz")
-    hid_valid = hid.get("hid_valid") == "1"
-    axes_table = table(tuple(axis.upper() for axis in axes), [
-        ("Filtered", [hid.get(f"filtered_{axis}", missing) for axis in axes]),
-        ("HID", [hid.get(f"hid_{axis}", missing) if hid_valid else missing for axis in axes]),
-    ])
-    raw_meta = (
-        f"State: {sensor.get('state', missing)} · "
-        f"sample age: {sensor.get('sample_age_ms', missing)} ms · "
-        f"read age: {sensor.get('read_age_ms', missing)} ms · "
-        f"sensor status: {sensor.get('sensor_status', missing)} · "
-        f"polled: {latest_at.get('sensor', missing)}"
-    )
-    hid_meta = (
-        f"State: {hid.get('state', missing)} · "
-        f"filtered age: {hid.get('filtered_age_ms', missing)} ms · "
-        f"HID age: {hid.get('hid_age_ms', missing) if hid_valid else missing} ms · "
-        f"HID: {'queued' if hid_valid else 'no report' if hid.get('hid_valid') == '0' else 'unknown'} · "
-        f"polled: {latest_at.get('hid', missing)}"
-    )
-    return [
-        html.Div([html.Strong("Raw sensors (mT)"), raw_table, html.Small(raw_meta)]),
-        html.Div([html.Strong("Filtered and last queued HID"), axes_table, html.Small(hid_meta)]),
-    ]
-
-
-def create_app(controller=None, capture=None):
-    """Create the local dashboard around a single serial worker and capture session."""
-    controller = controller or DeviceController()
-    capture = capture or CaptureSession(controller)
-    app = Dash(__name__, title="CAD Mouse MK2")
-    groups = ("LED", "Motion and filtering", "Power")
-    fields = []
-    for group in groups:
-        motion_group = group == "Motion and filtering"
-        if motion_group:
-            group_fields = motion_settings_fields()
-        elif group == "LED":
-            group_fields = led_settings_fields()
-        else:
-            group_fields = [
-                setting_field(name, kind)
-                for name, kind in PARAMETER_TYPES.items() if setting_group(name) == group
-            ]
-        field_class = (
-            "settings-group-fields motion-settings-fields" if motion_group
-            else "settings-group-fields led-settings-fields" if group == "LED"
-            else "settings-group-fields"
-        )
-        fields.append(html.Details([
-            html.Summary(group, className="settings-group-heading"),
-            html.Div(group_fields, className=field_class),
-        ], className="settings-group", open=False))
-    app.layout = html.Main([
-        html.Div([
+    titles = {"overview": "Overview", **{name: title for name, title, _ in PAGE_SUMMARIES}}
+    return html.Div([
+        html.Header([
             html.Div([
                 html.H1("CAD Mouse MK2"),
-                html.P("Local development dashboard. Select the settings CDC port or use auto-connect."),
+                html.Span(id="connection-status", className="connection-status"),
+                html.Button("Auto-connect", id="header-connect", type="button", className="header-button",
+                            title="Same as Auto-connect on the Device page"),
+                html.Button("Disconnect", id="header-disconnect", type="button", className="header-button",
+                            title="Same as Disconnect on the Device page", style={"display": "none"}),
+                html.Span(id="header-message", className="header-message"),
+                html.Span([
+                    html.Span(id="capture-banner-text"),
+                    html.Button("Stop", id="global-stop"),
+                ], id="capture-banner", className="capture-banner", style={"display": "none"}),
+            ], className="header-state"),
+            _theme_control(),
+        ]),
+        html.Div([
+            html.Nav([
+                html.Button(titles[name], id=f"nav-{name}", type="button", className="nav-item") for name in PAGES
+            ], **{"aria-label": "Pages"}),
+            html.Main([
+                html.Div(contents[name], id=f"page-{name}", className="page",
+                         style={} if name == "overview" else {"display": "none"})
+                for name in PAGES
             ]),
+        ], className="shell"),
+        html.Footer([
             html.Div([
-                html.Button(
-                    "◐", id="theme-auto", type="button", title="Auto — follow system preference",
-                    className="theme-option", **{"aria-label": "Auto theme", "aria-pressed": True},
-                ),
-                html.Button(
-                    "☼", id="theme-light", type="button", title="Light theme",
-                    className="theme-option", **{"aria-label": "Light theme", "aria-pressed": False},
-                ),
-                html.Button(
-                    "☾", id="theme-dark", type="button", title="Dark theme",
-                    className="theme-option", **{"aria-label": "Dark theme", "aria-pressed": False},
-                ),
-            ], className="theme-control", role="group", **{"aria-label": "Color theme"}),
-        ], className="dashboard-header"),
+                html.Button("Activity ▴", id="log-toggle", type="button"),
+                html.Span(id="log-last"),
+                dcc.Checklist(id="log-polling", options=[{"label": "Show polling", "value": "polling"}], value=[]),
+            ], className="log-bar"),
+            html.Div(id="log-entries", className="log-entries", style={"display": "none"}),
+        ]),
         dcc.Store(id="theme-mode", data="auto"),
         dcc.Store(id="resolved-theme", data="light"),
-        html.Section([
-            html.Div([
-                html.Div([
-                    html.Details([
-                        html.Summary("Connect or change device"),
-                        html.Div([
-                            html.Button("Refresh ports", id="refresh-ports"),
-                            html.Button("Probe USB ports", id="probe-ports"),
-                            html.Button("Auto-connect", id="auto-connect", className="primary-action"),
-                        ], className="connection-tools"),
-                        dcc.ConfirmDialog(
-                            id="confirm-probe",
-                            message="Open and send IDENTIFY to USB serial ports? This can affect unrelated devices.",
-                        ),
-                        dcc.ConfirmDialog(
-                            id="confirm-auto-connect",
-                        ),
-                        dcc.Store(id="discovered-port"),
-                        html.Div(id="probe-status", className="probe-status"),
-                        html.Div([
-                            dcc.Dropdown(
-                                id="port", placeholder="Select a serial port", searchable=False,
-                            ),
-                            html.Button("Connect", id="connect", className="primary-action"),
-                        ], className="connection-select"),
-                    ], id="connection-panel", className="connection-panel", open=True),
-                    html.Div([
-                        html.Div(id="connection-status", className="connection-status"),
-                        html.Button("Disconnect", id="disconnect", disabled=True),
-                    ], className="connection-state"),
-                ], className="connection-layout"),
-                html.Aside([
-                    html.H2("Last action"),
-                    html.Pre(id="action-status"),
-                ], className="action-feedback"),
-            ], className="connection-and-feedback"),
-        ]),
-        dcc.Store(id="connection-status-state"),
-        html.Details([
-            html.Summary("Runtime settings", className="settings-panel-heading"),
-            html.P("Changes are saved to the device only when Apply is pressed. Colors use RRGGBB."),
-            html.Div([
-                html.Button("Read settings", id="read-settings"),
-                html.Button("Apply changes", id="apply-settings", className="primary-action"),
-                html.Button("Download settings JSON", id="download-settings"),
-                dcc.Upload(html.Button("Load JSON into form"), id="upload-settings", multiple=False),
-            ], className="settings-actions"),
-            dcc.Download(id="download"),
-            dcc.Store(id="loaded-settings"),
-            html.Div(fields, className="settings-groups"),
-        ], id="settings-panel", className="settings-panel", open=True),
-        html.Section([
-            html.H2("Calibration and maintenance"),
-            html.Button("Calibration status", id="calibration-status"),
-            html.Button("Calibration data", id="calibration-data"),
-            html.Button("Start calibration", id="calibration-start"),
-            dcc.ConfirmDialog(id="confirm-calibration", message="Start calibration and save the result?"),
-            dcc.Dropdown(
-                id="maintenance-action", placeholder="Select a maintenance action", searchable=False,
-                options=[
-                    {"label": "Reset runtime defaults", "value": "reset-runtime-defaults"},
-                    {"label": "Clear calibration", "value": "clear-calibration"},
-                    {"label": "Format, keep settings", "value": "format-keep-settings"},
-                    {"label": "Factory reset", "value": "factory-reset"},
-                ],
-            ),
-            html.Button("Run maintenance", id="maintenance"),
-            dcc.ConfirmDialog(
-                id="confirm-maintenance",
-                message="Run the selected maintenance action? This may erase settings or calibration.",
-            ),
-        ]),
-        html.Section([
-            html.H2("Live snapshots"),
-            html.P("These are polled snapshots, not a stream. Ages are reported at the last poll. "
-                   "HID values are the last queued report and can remain unchanged when idle."),
-            html.Div(id="telemetry-status"),
-            html.Div([
-                html.Div([
-                    html.Label("Poll interval (seconds, 0.1–10)"),
-                    dcc.Input(
-                        id="interval", type="number", min=MIN_POLL_INTERVAL_SECONDS,
-                        max=MAX_POLL_INTERVAL_SECONDS, step=0.1, value=1,
-                    ),
-                ], className="monitoring-field"),
-                html.Div([
-                    html.Label("Rolling window (minutes, 1–60)"),
-                    dcc.Input(id="window", type="number", min=1, max=60, step=1, value=1),
-                ], className="monitoring-field"),
-                html.Div([
-                    html.Button("Start / update monitoring", id="monitor-start"),
-                    html.Button("Stop monitoring", id="monitor-stop"),
-                ], className="monitoring-actions"),
-            ], className="monitoring-controls"),
-            dcc.Graph(id="sensor-graph", figure=graph([], "sensor")),
-            html.Div([
-                html.Label("Display"),
-                dcc.RadioItems(
-                    id="hid-source",
-                    options=[
-                        {"label": "Filtered", "value": "filtered"},
-                        {"label": "HID", "value": "hid"},
-                    ],
-                    value="filtered", inline=True, className="plot-source-toggle",
-                ),
-            ], className="plot-source-control"),
-            dcc.Graph(id="hid-graph", figure=graph([], "hid")),
-                html.Div(id="latest-values", style={
-                    "display": "flex", "flexWrap": "wrap", "gap": "1rem 2rem",
-                    "overflowX": "auto",
-                }),
-            dcc.Interval(id="display-tick", interval=1000),
-        ]),
-        limits_section(),
-        try_section(),
-        capture_section(),
+        dcc.Store(id="page", data="overview"),
+        dcc.Store(id="shown"),
+        dcc.Store(id="action-result"),
+        dcc.Store(id="loaded-settings"),
     ], id="dashboard", className="theme-auto")
+
+
+def _register_shell(app, controller, capture):
+    """Theme, navigation, header, availability of the buttons and the activity log."""
 
     @app.callback(
         Output("theme-mode", "data"),
-        Input("theme-auto", "n_clicks"),
-        Input("theme-light", "n_clicks"),
-        Input("theme-dark", "n_clicks"),
+        Input("theme-auto", "n_clicks"), Input("theme-light", "n_clicks"), Input("theme-dark", "n_clicks"),
         prevent_initial_call=True,
     )
     def choose_theme(_auto, _light, _dark):
-        return {"theme-auto": "auto", "theme-light": "light", "theme-dark": "dark"}[ctx.triggered_id]
+        return ctx.triggered_id.removeprefix("theme-")
 
     app.clientside_callback(
         """function(mode) {
@@ -747,41 +165,206 @@ def create_app(controller=None, capture=None):
 
     @app.callback(
         Output("dashboard", "className"),
-        Output("theme-auto", "className"),
-        Output("theme-light", "className"),
-        Output("theme-dark", "className"),
-        Output("theme-auto", "aria-pressed"),
-        Output("theme-light", "aria-pressed"),
-        Output("theme-dark", "aria-pressed"),
+        *[Output(f"theme-{name}", "className") for name in ("auto", "light", "dark")],
+        *[Output(f"theme-{name}", "aria-pressed") for name in ("auto", "light", "dark")],
         Input("theme-mode", "data"),
     )
     def set_theme_class(mode):
-        classes = {
-            theme: "theme-option active" if mode == theme else "theme-option"
-            for theme in ("auto", "light", "dark")
-        }
+        names = ("auto", "light", "dark")
+        return (f"theme-{mode}", *["theme-option active" if mode == name else "theme-option" for name in names],
+                *[mode == name for name in names])
+
+    @app.callback(
+        Output("page", "data"),
+        *[Input(f"nav-{name}", "n_clicks") for name in PAGES],
+        *[Input(f"go-{name}", "n_clicks") for name, _, _ in PAGE_SUMMARIES],
+        prevent_initial_call=True,
+    )
+    def choose_page(*_clicks):
+        return ctx.triggered_id.split("-", 1)[1]
+
+    @app.callback(
+        *[Output(f"page-{name}", "style") for name in PAGES],
+        *[Output(f"nav-{name}", "className") for name in PAGES],
+        Output("limits-recent", "options"),
+        Input("page", "data"),
+    )
+    def show_page(page):
+        return (*[{} if name == page else {"display": "none"} for name in PAGES],
+                *["nav-item active" if name == page else "nav-item" for name in PAGES],
+                recent_sessions() if page == "tune" else no_update)
+
+    for tabs, names in (("monitor", ("live", "record")), ("tune", ("limits", "try"))):
+        _register_tabs(app, tabs, names)
+
+    # Plots drawn while hidden have no width to go by; this makes them measure again.
+    app.clientside_callback(
+        """function() {
+            setTimeout(function() { window.dispatchEvent(new Event("resize")); }, 50);
+            return Date.now();
+        }""",
+        Output("shown", "data"),
+        Input("page", "data"), Input("monitor-tab", "data"), Input("tune-tab", "data"),
+    )
+
+    @app.callback(
+        *[Output(name, "disabled") for name in _DEVICE_BUTTONS],
+        Output("monitor-stop", "disabled"), Output("refresh-ports", "disabled"), Output("probe-ports", "disabled"),
+        Output("auto-connect", "disabled"), Output("connect", "disabled"), Output("disconnect", "disabled"),
+        Output("limits-apply", "disabled"),
+        Output("settings-why", "children"), Output("calibration-why", "children"),
+        Output("maintenance-why", "children"), Output("monitor-why", "children"),
+        Output("connection-why", "children"),
+        Output("connection-status", "children"), Output("connection-status", "className"),
+        Output("capture-banner", "style"), Output("capture-banner-text", "children"),
+        Output("overview-device", "children"),
+        Output("header-connect", "style"), Output("header-connect", "disabled"),
+        Output("header-disconnect", "style"), Output("header-disconnect", "disabled"),
+        Input("capture-tick", "n_intervals"), Input("action-result", "data"), Input("limits-suggestion", "data"),
+    )
+    def availability(_tick, _result, suggestion):
+        port, monitoring = controller.connection()
+        state = capture.snapshot()
+        activity = _ACTIVITIES[state["kind"]] if state["state"] in _RUNNING else None
+        connected = port is not None
+        locked = bool(activity) or not connected
+        why = f"Stop the {activity} first." if activity else ("" if connected else "Needs a connection.")
+        if activity:
+            connection_why = f"Stop the {activity} first."
+        else:
+            connection_why = "Disconnect to refresh or probe ports." if connected else ""
+        status = f"● Connected · {port}" if connected else (
+            "● Settings port released" if activity else "● Not connected"
+        )
+        mode = f"Capture ({activity})" if activity else "Normal"
+        device = html.Table(html.Tbody([
+            html.Tr([html.Th("Connection"), html.Td(port or "not connected")]),
+            html.Tr([html.Th("Mode"), html.Td(mode)]),
+        ]), className="data-table")
         return (
-            f"theme-{mode}", classes["auto"], classes["light"], classes["dark"],
-            mode == "auto", mode == "light", mode == "dark",
+            *[locked] * len(_DEVICE_BUTTONS),
+            locked or not monitoring,
+            bool(activity) or connected, bool(activity) or connected,
+            bool(activity) or connected, bool(activity), bool(activity) or not connected,
+            locked or not suggestion,
+            why, why, why, why, connection_why,
+            status, f"connection-status {'ok' if connected else 'off'}",
+            {} if activity else {"display": "none"},
+            f"Capture mode: {activity}; the pointer is paused." if activity else "",
+            device,
+            {"display": "none"} if connected else {}, bool(activity),
+            {} if connected else {"display": "none"}, bool(activity),
+        )
+
+    @app.callback(Output("global-stop", "title"), Input("global-stop", "n_clicks"), prevent_initial_call=True)
+    def stop_activity(_clicks):
+        capture.stop()
+        return "Stopping."
+
+    @app.callback(
+        Output("log-entries", "style"), Output("log-toggle", "children"),
+        Input("log-toggle", "n_clicks"), prevent_initial_call=True,
+    )
+    def toggle_log(clicks):
+        is_open = clicks % 2 == 1
+        return ({} if is_open else {"display": "none"}), ("Activity ▾" if is_open else "Activity ▴")
+
+    @app.callback(
+        Output("log-entries", "children"), Output("log-last", "children"),
+        Input("display-tick", "n_intervals"), Input("action-result", "data"), Input("log-polling", "value"),
+    )
+    def show_log(_tick, _result, polling):
+        activity = getattr(controller, "activity", None)
+        entries = activity.entries(bool(polling)) if activity else []
+        rows = [
+            html.Div([
+                html.Span(entry["time"], className="muted"),
+                html.Span(f"→ {entry['sent']}"),
+                html.Span(f"← {entry['received']}" if entry["received"] else "",
+                          className="bad" if entry["received"].startswith("ERR") else "ok"),
+            ], className="log-entry")
+            for entry in entries
+        ]
+        last = f"{entries[0]['sent']} → {entries[0]['received']}" if entries else "Nothing sent yet."
+        return rows, last
+
+
+def _register_tabs(app, tabs, names):
+    """Show one of the parts of a page at a time."""
+
+    @app.callback(
+        Output(f"{tabs}-tab", "data"),
+        *[Input(f"{tabs}-tab-{name}", "n_clicks") for name in names],
+        prevent_initial_call=True,
+    )
+    def choose(*_clicks):
+        return ctx.triggered_id.rsplit("-", 1)[1]
+
+    @app.callback(
+        *[Output(f"{tabs}-{name}", "style") for name in names],
+        *[Output(f"{tabs}-tab-{name}", "className") for name in names],
+        Input(f"{tabs}-tab", "data"),
+    )
+    def show(active):
+        return (*[{} if name == active else {"display": "none"} for name in names],
+                *["choice active" if name == active else "choice" for name in names])
+
+
+def _register_settings(app):
+    """Mark unsaved changes and hide colors that have no effect."""
+
+    @app.callback(
+        Output("unsaved-bar", "style"), Output("unsaved-count", "children"),
+        Output({"type": "field", "name": ALL}, "className"),
+        Input({"type": "setting", "name": ALL}, "value"), Input("loaded-settings", "data"),
+        State({"type": "setting", "name": ALL}, "id"), State({"type": "field", "name": ALL}, "id"),
+    )
+    def mark_unsaved(values, loaded, ids, fields):
+        changed = set()
+        for item, value in zip(ids, values):
+            name = item["name"]
+            if not loaded or name not in loaded:
+                continue
+            try:
+                if setting_value_from_control(name, value) != loaded[name]:
+                    changed.add(name)
+            except ValueError:
+                changed.add(name)
+        count = f"{len(changed)} unsaved change{'' if len(changed) == 1 else 's'}"
+        return (
+            {} if changed else {"display": "none"}, count,
+            [f"{field_class(item['name'])} unsaved" if item["name"] in changed else field_class(item["name"])
+             for item in fields],
         )
 
     @app.callback(
-        Output("connection-panel", "open"),
-        Output("connection-status-state", "data"),
-        Input("connection-status", "children"),
-        State("connection-panel", "open"),
-        State("connection-status-state", "data"),
+        Output("led-single-option", "style"), Output("led-palette-option", "style"),
+        Input({"type": "setting", "name": "LED_INPUT_GLOW_USE_AXIS_COLORS"}, "value"),
     )
-    def update_connection_panel(status, is_open, previous_status):
-        if not isinstance(status, str):
-            return no_update, previous_status
-        if status == previous_status:
-            return no_update, previous_status
-        if status == "Disconnected" or status.startswith("Disconnected:"):
-            return True, status
-        if status.startswith("Connected:"):
-            return False, status
-        return no_update, status
+    def show_color_mode(axis_colors):
+        hidden = {"display": "none"}
+        return (hidden, {}) if axis_colors else ({}, hidden)
+
+    @app.callback(Output("overview-settings", "children"), Input("loaded-settings", "data"))
+    def show_snapshot(loaded):
+        return settings_snapshot(loaded)
+
+
+def _register_connection(app, controller):
+    """Port discovery and the dialogs that ask before something happens."""
+
+    @app.callback(
+        Output("header-message", "children"),
+        Input("probe-status", "children"), Input("action-result", "data"),
+        prevent_initial_call=True,
+    )
+    def header_failure(probe_status, result):
+        """Say next to the header buttons why they failed; the details are on the device page."""
+        if ctx.triggered_id == "action-result":
+            if not result or result["section"] != "connection":
+                return no_update
+            return "" if result["ok"] else result["text"]
+        return probe_status if str(probe_status).startswith("Error") else ""
 
     @app.callback(
         Output("confirm-calibration", "displayed"), Input("calibration-start", "n_clicks"),
@@ -792,13 +375,13 @@ def create_app(controller=None, capture=None):
 
     @app.callback(
         Output("confirm-maintenance", "displayed"), Output("confirm-maintenance", "message"),
-        Input("maintenance", "n_clicks"),
-        State("maintenance-action", "value"), prevent_initial_call=True,
+        Output("pending-maintenance", "data"),
+        *[Input(f"maintenance-{action}", "n_clicks") for action in MAINTENANCE],
+        prevent_initial_call=True,
     )
-    def confirm_maintenance(_clicks, action):
-        if not action:
-            return False, no_update
-        return True, f"Run {action}? This may erase settings or calibration."
+    def confirm_maintenance(*_clicks):
+        action = ctx.triggered_id.removeprefix("maintenance-")
+        return True, MAINTENANCE[action][2], action
 
     @app.callback(
         Output("confirm-probe", "displayed"), Input("probe-ports", "n_clicks"),
@@ -811,10 +394,10 @@ def create_app(controller=None, capture=None):
         Output("discovered-port", "data"),
         Output("confirm-auto-connect", "displayed"), Output("confirm-auto-connect", "message"),
         Output("probe-status", "children", allow_duplicate=True),
-        Input("auto-connect", "n_clicks"),
+        Input("auto-connect", "n_clicks"), Input("header-connect", "n_clicks"),
         prevent_initial_call=True,
     )
-    def discover(clicks):
+    def discover(clicks, header_clicks):
         """Connect directly when the device is identified; otherwise ask before probing broadly."""
         try:
             found = controller.call("discover")
@@ -822,7 +405,7 @@ def create_app(controller=None, capture=None):
             return no_update, False, no_update, f"Error: {error}"
         if found["port"]:
             # The click count makes a repeated discovery of the same port a new value.
-            return {"port": found["port"], "click": clicks}, False, no_update, f"Identified {found['port']}."
+            return {"port": found["port"], "click": (clicks or 0) + (header_clicks or 0)}, False, no_update, f"Identified {found['port']}."
         message = (f"The device could not be identified: {found['reason']}\n\n"
                    "Probe all USB serial ports and connect to a unique match? This can affect unrelated devices.")
         return no_update, True, message, no_update
@@ -840,160 +423,179 @@ def create_app(controller=None, capture=None):
                 results = controller.call("probe")
                 options = [{"label": result["port"], "value": result["port"]}
                            for result in results if result["status"] == "match"]
-                return options, "Results (the scan may end early when its time budget is exhausted): " + json.dumps(results)
+                listed = ", ".join(f"{result['port']}: {result['status']}" for result in results) or "no ports"
+                return options, f"Probed {listed}. The scan may end early when its time budget is used up."
             ports = controller.call("ports")
             return [{"label": f"{port['device']} — {port.get('description') or 'unknown'}",
                      "value": port["device"]} for port in ports], "Ports listed without opening them."
         except (RuntimeError, OSError) as error:
             return no_update, f"Error: {error}"
 
-    @app.callback(
-        Output("action-status", "children"),
-        Output("loaded-settings", "data"),
-        Output({"type": "setting", "name": ALL}, "value"),
-        Output("download", "data"),
-        Output("port", "value"),
-        Input("connect", "n_clicks"), Input("disconnect", "n_clicks"),
-        Input("confirm-auto-connect", "submit_n_clicks"),
-        Input("read-settings", "n_clicks"), Input("apply-settings", "n_clicks"),
-        Input("calibration-status", "n_clicks"), Input("calibration-data", "n_clicks"),
-        Input("confirm-calibration", "submit_n_clicks"), Input("confirm-maintenance", "submit_n_clicks"),
-        Input("monitor-start", "n_clicks"), Input("monitor-stop", "n_clicks"),
-        Input("upload-settings", "contents"), Input("download-settings", "n_clicks"),
-        Input("discovered-port", "data"),
-        State("port", "value"), State("maintenance-action", "value"),
-        State("interval", "value"), State("window", "value"),
-        State("loaded-settings", "data"),
-        State({"type": "setting", "name": ALL}, "id"),
-        State({"type": "setting", "name": ALL}, "value"),
-        prevent_initial_call=True,
-    )
-    def action(_connect, _disconnect, _auto_connect, _read, _apply, _status, _data, _calibrate,
-               _maintenance, _start, _stop, upload, _download, discovered, port, maintenance,
-               interval, window, loaded, ids, values):
-        trigger = ctx.triggered_id
-        connection_succeeded = False
-        connection_port = None
-        try:
-            form_values = {identifier["name"]: value for identifier, value in zip(ids, values)}
-            setting_values = {
-                name: setting_value_from_control(name, value) for name, value in form_values.items()
-            }
-            if trigger in ("connect", "discovered-port"):
-                target = port if trigger == "connect" else discovered["port"]
-                result = controller.call("connect", target)
-                connection_succeeded = True
-                connection_port = target
-                settings = controller.call("settings")
-                return (f"{result}\nSettings loaded.", settings, [
-                    setting_value_to_control(item["name"], settings.get(item["name"])) for item in ids
-                ], no_update, no_update if trigger == "connect" else target)
-            if trigger == "confirm-auto-connect":
-                result = controller.call("auto-connect")
-                connection_succeeded = True
-                connection_port = result["port"]
-                settings = controller.call("settings")
-                return (f"Connected: {connection_port}\nSettings loaded.\n"
-                        f"Probe results: {json.dumps(result['results'])}", settings, [
-                            setting_value_to_control(item["name"], settings.get(item["name"]))
-                            for item in ids
-                        ], no_update, connection_port)
-            if trigger == "disconnect":
-                return controller.call("disconnect"), None, [None] * len(ids), no_update, no_update
-            if trigger == "read-settings":
-                settings = controller.call("settings")
-                return ("Settings read from device.", settings,
-                        [setting_value_to_control(item["name"], settings.get(item["name"]))
-                         for item in ids], no_update, no_update)
-            if trigger == "apply-settings":
-                if loaded is None:
-                    raise ValueError("Read settings before applying changes.")
-                patch = {
-                    key: value for key, value in setting_values.items()
-                    if key in loaded and value != loaded[key]
-                }
-                if not patch:
-                    raise ValueError("No settings have changed.")
-                applied = controller.call("apply", patch)
-                try:
-                    settings = controller.call("settings")
-                except (RuntimeError, ValueError, OSError) as error:
-                    raise RuntimeError(f"Settings applied: {json.dumps(applied)}; readback failed: {error}") from error
-                return f"Applied and read back: {json.dumps(applied)}", settings, [
-                    setting_value_to_control(item["name"], settings.get(item["name"])) for item in ids
-                ], no_update, no_update
-            if trigger in ("calibration-status", "calibration-data", "confirm-calibration"):
-                name = {"calibration-status": "status", "calibration-data": "data",
-                        "confirm-calibration": "start"}[trigger]
-                result = controller.call("calibration", name)
-            elif trigger == "confirm-maintenance":
-                if not maintenance:
-                    raise ValueError("Select a maintenance action.")
-                result = controller.call("maintenance", maintenance, True)
-                return json.dumps(result, indent=2), None, [None] * len(ids), no_update, no_update
-            elif trigger in ("monitor-start", "monitor-stop"):
-                result = controller.call("monitor", trigger == "monitor-start", interval, window)
-            elif trigger == "upload-settings":
-                if not upload or loaded is None:
-                    raise ValueError("Read device settings before loading a JSON patch.")
-                _, encoded = upload.split(",", 1)
-                patch = json.loads(base64.b64decode(encoded, validate=True))
-                if not isinstance(patch, dict):
-                    raise ValueError("Settings JSON must be an object.")
-                unknown = set(patch) - set(PARAMETER_TYPES)
-                if unknown:
-                    raise ValueError(f"Unknown settings: {', '.join(sorted(unknown))}")
-                form_values.update({
-                    key: setting_value_to_control(key, value) for key, value in patch.items()
-                })
-                return "Loaded into form; press Apply to write.", no_update, [
-                    form_values.get(item["name"]) for item in ids
-                ], no_update, no_update
-            elif trigger == "download-settings":
-                settings = controller.call("settings")
-                return ("Downloaded current device settings.", no_update, [no_update] * len(ids),
-                        dcc.send_string(json.dumps(settings, indent=2, sort_keys=True) + "\n",
-                                        "cadmouse-settings.json"), no_update)
-            else:
-                raise ValueError("Unknown action.")
-            return (json.dumps(result, indent=2) if isinstance(result, dict) else result,
-                    no_update, [no_update] * len(ids), no_update, no_update)
-        except (RuntimeError, ValueError, OSError, TypeError, binascii.Error) as error:
-            if connection_succeeded:
-                status = f"Connected to {connection_port}, but settings could not be read: {error}"
-                port_value = connection_port if trigger != "connect" else no_update
-                return status, None, [None] * len(ids), no_update, port_value
-            if trigger in ("connect", "discovered-port") and controller.snapshot()["port"] is None:
-                return f"Error: {error}", None, [None] * len(ids), no_update, no_update
-            return (f"Error: {error}", None if trigger == "apply-settings" else no_update,
-                    [no_update] * len(ids), no_update, no_update)
+
+def _register_monitor(app, controller, capture):
+    """Live plots and the extended recording."""
 
     @app.callback(
-        Output("action-status", "children", allow_duplicate=True),
-        Output("loaded-settings", "data", allow_duplicate=True),
-        Output({"type": "setting", "name": ALL}, "value", allow_duplicate=True),
-        Input("limits-apply", "n_clicks"),
-        State("limits-suggestion", "data"),
-        State({"type": "setting", "name": ALL}, "id"),
+        Output("telemetry-status", "children"),
+        Output("latest-values", "children"), Output("sensor-graph", "figure"),
+        Output("hid-graph", "figure"), Output("display-tick", "interval"),
+        Input("display-tick", "n_intervals"), Input("action-result", "data"),
+        Input("resolved-theme", "data"), Input("hid-source", "value"),
+    )
+    def display(_tick, _result, resolved_theme, hid_source):
+        state = controller.snapshot()
+        errors = "; ".join(f"{key}: {value}" for key, value in state["errors"].items())
+        status = "Monitoring" if state["monitoring"] else "Monitoring stopped"
+        if errors:
+            status += f" — {errors}"
+        return (
+            status, live_values(state["latest"], state["latest_at"]),
+            graph(state["history"]["sensor"], "sensor", resolved_theme),
+            graph(state["history"]["hid"], "hid", resolved_theme, hid_source),
+            round(state["interval"] * 1000) if state["monitoring"] else 1000,
+        )
+
+    @app.callback(
+        Output("capture-message", "children"),
+        Input("capture-start", "n_clicks"), Input("capture-stop", "n_clicks"),
+        State("capture-path", "value"), State("capture-limit", "value"),
         prevent_initial_call=True,
     )
-    def apply_limits(_clicks, suggestion, ids):
-        unchanged = [no_update] * len(ids)
+    def control_capture(_start, _stop, path, limit):
         try:
-            if not suggestion:
-                raise ValueError("Run a session or show a saved one first.")
-            result = controller.call("apply-limits", suggestion["rows"], suggestion["path"])
-            if not result["applied"]:
-                return "The device already has these limits.", no_update, unchanged
-            settings = controller.call("settings")
+            if ctx.triggered_id == "capture-stop":
+                capture.stop()
+                return "Stopping."
+            # A bare file name belongs with the other recordings, not wherever the dashboard was started.
+            if path and Path(path).name == path:
+                path = str(DEFAULT_FOLDER / path)
+            capture.start(path, limit)
+            return "Starting; the device reboots first."
         except (RuntimeError, ValueError, OSError) as error:
-            return f"Error: {error}", no_update, unchanged
-        message = f"Applied: {json.dumps(result['applied'])}\nPrevious settings saved to {result['backup']}"
-        return message, settings, [
-            setting_value_to_control(item["name"], settings.get(item["name"])) for item in ids
-        ]
+            return f"Error: {error}"
 
-    app.server.add_url_rule("/try/scene", "try_scene", lambda: jsonify(capture.live()))
+    @app.callback(
+        Output("confirm-discard", "displayed"), Output("confirm-discard", "message"),
+        Input("capture-discard", "n_clicks"), prevent_initial_call=True,
+    )
+    def confirm_discard(_clicks):
+        path = capture.last_recording()
+        if path is None:
+            return False, no_update
+        return True, f"Delete {path.name} ({path.stat().st_size / 1e6:.1f} MB)? This cannot be undone."
+
+    @app.callback(
+        Output("capture-message", "children", allow_duplicate=True),
+        Input("confirm-discard", "submit_n_clicks"), prevent_initial_call=True,
+    )
+    def discard_recording(_clicks):
+        try:
+            return f"Deleted {capture.discard().name}."
+        except (RuntimeError, OSError) as error:
+            return f"Error: {error}"
+
+    @app.callback(
+        Output("capture-status", "children"), Output("capture-graph", "figure"),
+        Output("capture-start", "disabled"), Output("capture-stop", "disabled"),
+        Output("capture-discard", "disabled"),
+        Input("capture-tick", "n_intervals"), Input("resolved-theme", "data"),
+        Input("capture-message", "children"), Input("loaded-settings", "data"),
+    )
+    def display_capture(_tick, resolved_theme, _message, settings):
+        state = capture.snapshot()
+        running = state["state"] in _RUNNING
+        # An idle or finished plot stays as it is, so it can be zoomed without being redrawn.
+        redraw = running or ctx.triggered_id != "capture-tick"
+        figure = capture_figure(state["recent"], resolved_theme, settings) if redraw else no_update
+        return (capture_status(state), figure, running, state["state"] not in ("starting", "recording"),
+                capture.last_recording() is None)
+
+
+def _register_limits(app, capture):
+    """The guided limit search."""
+
+    @app.callback(
+        Output("limits-message", "children"),
+        Input("limits-start", "n_clicks"), Input("limits-stop", "n_clicks"),
+        Input("limits-redo", "n_clicks"), Input("limits-skip", "n_clicks"), Input("limits-finish", "n_clicks"),
+        State("limits-rounds", "value"),
+        prevent_initial_call=True,
+    )
+    def control_limits(_start, _stop, _redo, _skip, _finish, rounds):
+        action = ctx.triggered_id.removeprefix("limits-")
+        try:
+            if action == "start":
+                capture.start_limits(rounds)
+                return "Starting; the device reboots first."
+            if action == "stop":
+                capture.stop()
+                return "Stopping."
+            capture.command(action)
+            return ""
+        except (RuntimeError, ValueError, OSError) as error:
+            return f"Error: {error}"
+
+    @app.callback(
+        Output("limits-move", "children"), Output("limits-detail", "children"),
+        Output("limits-start", "disabled"), Output("limits-redo", "disabled"),
+        Output("limits-skip", "disabled"), Output("limits-finish", "disabled"),
+        Output("limits-stop", "disabled"), Output("limits-session", "value"),
+        Output("limits-idle", "style"), Output("limits-running", "style"), Output("limits-saved", "style"),
+        Output("limits-progress", "value"), Output("limits-progress", "max"),
+        Output("limits-move-block", "style"),
+        Output("limits-filled", "data"), Output("limits-recent", "options", allow_duplicate=True),
+        Input("capture-tick", "n_intervals"),
+        State("limits-filled", "data"),
+        prevent_initial_call="initial_duplicate",
+    )
+    def display_limits(_tick, filled):
+        state = capture.snapshot()
+        running = state["state"] in _RUNNING
+        session = running and state["kind"] == "limits"
+        guided = state["kind"] == "limits" and state["state"] == "recording"
+        reviewing = guided and state["guide"]["reviewing"]
+        # A finished session fills the file field once, which then shows its suggestion.
+        fill = state["kind"] == "limits" and state["state"] == "finished" and filled != state["run"]
+        guide = state["guide"]
+        done = guide["total"] if reviewing else guide["index"]
+        hidden = {"display": "none"}
+        return (
+            *guide_text(state), running, not guided, not guided or reviewing, not reviewing, not session,
+            str(state["path"]) if fill else no_update,
+            hidden if session else {}, {} if session else hidden, hidden if session else {},
+            str(done), str(guide["total"] or 1),
+            {} if state["kind"] == "limits" else hidden,  # also after the end, to say how it went
+            state["run"] if fill else no_update, recent_sessions() if fill else no_update,
+        )
+
+    @app.callback(
+        Output("limits-session", "value", allow_duplicate=True),
+        Input("limits-recent", "value"), prevent_initial_call=True,
+    )
+    def choose_session(path):
+        return path or no_update
+
+    @app.callback(
+        Output("limits-result", "children"), Output("limits-suggestion", "data"),
+        Input("limits-show", "n_clicks"), Input("limits-session", "value"),
+        prevent_initial_call=True,
+    )
+    def show_suggestion(_clicks, path):
+        if not path:
+            return None, None
+        # Typing a path changes the value on every key; read it once the button is pressed or it names a file.
+        if ctx.triggered_id == "limits-session" and not Path(path).expanduser().is_file():
+            return None, None
+        path = Path(path).expanduser()
+        try:
+            _, rows = limits.load_session(path)
+        except (ValueError, OSError) as error:
+            return f"Error: {error}", None
+        return suggestion_table(rows), {"path": str(path), "rows": rows}
+
+
+def _register_try(app, controller, capture):
+    """The live trial of the two powers."""
 
     @app.callback(
         Output("try-message", "children"),
@@ -1031,6 +633,7 @@ def create_app(controller=None, capture=None):
         Output("try-status", "children"),
         Output("try-start", "disabled"), Output("try-stop", "disabled"),
         Output("try-compare", "disabled"), Output("try-recentre", "disabled"), Output("try-save", "disabled"),
+        Output("try-why", "children"),
         Output("try-isolation", "value"), Output("try-curve", "value"),
         Output("try-mode", "value"), Output("try-speed", "value"), Output("try-synced", "data"),
         Input("capture-tick", "n_intervals"),
@@ -1038,9 +641,18 @@ def create_app(controller=None, capture=None):
     )
     def display_try(_tick, synced):
         state = capture.snapshot()
-        running = state["state"] in ("starting", "recording", "stopping")
+        running = state["state"] in _RUNNING
         live = state["kind"] == "try" and state["state"] == "recording"
         trial = state["trial"]
+        connected = controller.connection()[0] is not None
+        if running:
+            why = "Stop to save the values." if state["kind"] == "try" else (
+                f"Stop the {_ACTIVITIES[state['kind']]} first."
+            )
+        elif not changed_powers(state):
+            why = "Save becomes available after you have tried a change."
+        else:
+            why = "" if connected else "Saving needs a connection."
         # The controls take the device's values once per run; afterwards they belong to the user.
         if trial and synced != state["run"]:
             controls = (trial["values"]["ISOLATION_POWER"], trial["values"]["RESPONSE_CURVE_POWER"],
@@ -1049,149 +661,34 @@ def create_app(controller=None, capture=None):
             controls = (no_update,) * 5
         return (
             try_status(state), running, not (running and state["kind"] == "try"), not live, not live,
-            running or not changed_powers(state), *controls,
+            running or not connected or not changed_powers(state), why, *controls,
         )
 
-    @app.callback(
-        Output("action-status", "children", allow_duplicate=True),
-        Output("loaded-settings", "data", allow_duplicate=True),
-        Output({"type": "setting", "name": ALL}, "value", allow_duplicate=True),
-        Input("try-save", "n_clicks"),
-        State({"type": "setting", "name": ALL}, "id"),
-        prevent_initial_call=True,
-    )
-    def save_powers(_clicks, ids):
-        unchanged = [no_update] * len(ids)
-        try:
-            changes = changed_powers(capture.snapshot())
-            if not changes:
-                raise ValueError("Nothing to save.")
-            backup = DEFAULT_FOLDER / f"try-backup-{datetime.now():%Y%m%d-%H%M%S}.json"
-            result = controller.call("apply-backed-up", changes, backup)
-            if not result["applied"]:
-                return "The device already has these values.", no_update, unchanged
-            settings = controller.call("settings")
-        except (RuntimeError, ValueError, OSError) as error:
-            return f"Error: {error}", no_update, unchanged
-        message = f"Saved: {json.dumps(result['applied'])}\nPrevious settings saved to {result['backup']}"
-        return message, settings, [
-            setting_value_to_control(item["name"], settings.get(item["name"])) for item in ids
-        ]
 
-    @app.callback(
-        Output("connection-status", "children"), Output("telemetry-status", "children"),
-        Output("latest-values", "children"), Output("sensor-graph", "figure"),
-        Output("hid-graph", "figure"), Output("display-tick", "interval"),
-        Output("disconnect", "disabled"), Output("disconnect", "style"),
-        Input("display-tick", "n_intervals"), Input("action-status", "children"),
-        Input("resolved-theme", "data"),
-        Input("hid-source", "value"),
-    )
-    def display(_tick, _action, resolved_theme, hid_source):
-        state = controller.snapshot()
-        errors = "; ".join(f"{key}: {value}" for key, value in state["errors"].items())
-        status = "Monitoring" if state["monitoring"] else "Monitoring stopped"
-        if errors:
-            status += f" — {errors}"
-        return (
-            state["status"], status, live_values(state["latest"], state["latest_at"]),
-            graph(state["history"]["sensor"], "sensor", resolved_theme),
-            graph(state["history"]["hid"], "hid", resolved_theme, hid_source),
-            round(state["interval"] * 1000) if state["monitoring"] else 1000,
-            state["port"] is None, {"display": "none"} if state["port"] is None else {},
-        )
+def create_app(controller=None, capture=None):
+    """Create the local dashboard around a single serial worker and capture session."""
+    controller = controller or DeviceController()
+    capture = capture or CaptureSession(controller)
+    # Without update_title the tab would flicker to "Updating..." on every one of the frequent refreshes.
+    app = Dash(__name__, title="CAD Mouse MK2", update_title=None)
+    app.layout = _layout()
 
-    @app.callback(
-        Output("capture-message", "children"),
-        Input("capture-start", "n_clicks"), Input("capture-stop", "n_clicks"),
-        State("capture-path", "value"), State("capture-limit", "value"),
-        prevent_initial_call=True,
-    )
-    def control_capture(_start, _stop, path, limit):
-        try:
-            if ctx.triggered_id == "capture-stop":
-                capture.stop()
-                return "Stopping."
-            capture.start(path, limit)
-            return "Starting; the device reboots first."
-        except (RuntimeError, ValueError, OSError) as error:
-            return f"Error: {error}"
+    def limits_scene():
+        move = capture.prompted_move()
+        if move is None:
+            return jsonify({"scene": None})
+        output = move_output(move, time.monotonic())
+        return jsonify({"scene": {"faces": view.faces(output), "framed": False, "output": None}})
 
-    @app.callback(
-        Output("limits-message", "children"),
-        Input("limits-start", "n_clicks"), Input("limits-stop", "n_clicks"),
-        Input("limits-redo", "n_clicks"), Input("limits-skip", "n_clicks"), Input("limits-finish", "n_clicks"),
-        State("limits-rounds", "value"),
-        prevent_initial_call=True,
-    )
-    def control_limits(_start, _stop, _redo, _skip, _finish, rounds):
-        action = ctx.triggered_id.removeprefix("limits-")
-        try:
-            if action == "start":
-                capture.start_limits(rounds)
-                return "Starting; the device reboots first."
-            if action == "stop":
-                capture.stop()
-                return "Stopping."
-            capture.command(action)
-            return ""
-        except (RuntimeError, ValueError, OSError) as error:
-            return f"Error: {error}"
-
-    @app.callback(
-        Output("limits-move", "children"), Output("limits-detail", "children"),
-        Output("limits-start", "disabled"), Output("limits-redo", "disabled"),
-        Output("limits-skip", "disabled"), Output("limits-finish", "disabled"),
-        Output("limits-stop", "disabled"), Output("limits-session", "value"),
-        Input("capture-tick", "n_intervals"),
-        State("limits-session", "value"),
-    )
-    def display_limits(_tick, session_path):
-        state = capture.snapshot()
-        running = state["state"] in ("starting", "recording", "stopping")
-        guided = state["kind"] == "limits" and state["state"] == "recording"
-        reviewing = guided and state["guide"]["reviewing"]
-        # A finished session fills the file field once, which then shows its suggestion.
-        finished = state["kind"] == "limits" and state["state"] == "finished"
-        path = str(state["path"]) if finished else None
-        return (
-            *guide_text(state), running, not guided, not guided or reviewing, not reviewing,
-            not (running and state["kind"] == "limits"),
-            path if path and path != session_path else no_update,
-        )
-
-    @app.callback(
-        Output("limits-result", "children"), Output("limits-suggestion", "data"),
-        Output("limits-apply", "disabled"),
-        Input("limits-show", "n_clicks"), Input("limits-session", "value"),
-        prevent_initial_call=True,
-    )
-    def show_suggestion(_clicks, path):
-        if not path:
-            return None, None, True
-        # Typing a path changes the value on every key; read it once the button is pressed or it names a file.
-        if ctx.triggered_id == "limits-session" and not Path(path).expanduser().is_file():
-            return None, None, True
-        path = Path(path).expanduser()
-        try:
-            _, rows = limits.load_session(path)
-        except ValueError as error:
-            return f"Error: {error}", None, True
-        return suggestion_table(rows), {"path": str(path), "rows": rows}, False
-
-    @app.callback(
-        Output("capture-status", "children"), Output("capture-graph", "figure"),
-        Output("capture-start", "disabled"), Output("capture-stop", "disabled"),
-        Input("capture-tick", "n_intervals"), Input("resolved-theme", "data"),
-    )
-    def display_capture(_tick, resolved_theme):
-        state = capture.snapshot()
-        running = state["state"] in ("starting", "recording", "stopping")
-        # An idle or finished plot stays as it is, so it can be zoomed without being redrawn.
-        redraw = running or ctx.triggered_id != "capture-tick"
-        figure = capture_figure(state["recent"], resolved_theme) if redraw else no_update
-        return capture_status(state), figure, running, state["state"] not in ("starting", "recording")
-
+    app.server.add_url_rule("/try/scene", "try_scene", lambda: jsonify(capture.live()))
+    app.server.add_url_rule("/limits/scene", "limits_scene", limits_scene)
+    _register_shell(app, controller, capture)
+    _register_connection(app, controller)
+    actions.register(app, controller, capture)
+    _register_settings(app)
+    _register_monitor(app, controller, capture)
+    _register_limits(app, capture)
+    _register_try(app, controller, capture)
     return app
 
 
@@ -1201,7 +698,7 @@ def main():
     capture = CaptureSession(controller)
     try:
         create_app(controller, capture).run(host="127.0.0.1", port=8050, debug=False,
-                                   request_handler=DashboardRequestHandler)
+                                            request_handler=DashboardRequestHandler)
     finally:
         # The recording hands the port back to the controller, so it has to end first.
         capture.close()

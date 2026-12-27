@@ -4,6 +4,8 @@ from dash import dcc, html
 
 from cadmouse import limits
 
+from .common import card, heading, tip
+
 _MESSAGES = {
     "accepted": "OK, let go.",
     "too_weak": "Too small, please go a little further.",
@@ -61,43 +63,58 @@ def suggestion_table(rows):
 
 
 def limits_section():
-    """Build the collapsible limit search section."""
-    return html.Details([
-        html.Summary("Find your limits", className="settings-panel-heading"),
-        html.P(f"Measures how far you move the knob in each direction: {len(limits.MOVES)} moves, several rounds, "
-               "a few minutes. The device reboots into capture mode and the pointer stops working meanwhile."),
-        html.Ul([
-            html.Li("Start each move from rest, hold it for about a second, then let go."),
-            html.Li("Go only as far as you would for full speed."),
-            html.Li("Never force the twist or the lift: don't break the 3D-printed spring."),
-            html.Li("Keys r and s redo the previous move and skip the current one."),
-        ]),
+    """Build the limit search card."""
+    return card(
+        heading("Find your limits", tip(
+            f"Measures how far you move the knob in each direction: {len(limits.MOVES)} moves, several rounds. "
+            "The buttons match the keys r and s.",
+            ("ENTER_CAPTURE_MODE", "EXIT_CAPTURE_MODE", "SET_PARAMETER NORMALIZATION_<axis>_<MAX|MIN>=<value>"),
+            ("cadmouse limits record --rounds <rounds>", "cadmouse limits suggest <session>.csv",
+             "cadmouse limits apply <session>.csv"),
+        )),
         html.Div([
+            html.Ol([
+                html.Li("Close programs and drivers that use the device."),
+                html.Li("Start each move from rest, hold it for about a second, then let go."),
+                html.Li("Go only as far as you would for full speed."),
+                html.Li(html.Strong("Never force the twist or the lift: don't break the 3D-printed spring.")),
+            ]),
             html.Div([
-                html.Label(f"Rounds (at least {limits.ROUNDS})"),
-                dcc.Input(id="limits-rounds", type="number", min=limits.ROUNDS, step=1, value=limits.ROUNDS),
-            ], className="monitoring-field"),
-            html.Div([
+                html.Label([html.Span(f"Rounds (at least {limits.ROUNDS})"), dcc.Input(
+                    id="limits-rounds", type="number", min=limits.ROUNDS, step=1, value=limits.ROUNDS,
+                )], className="field"),
                 html.Button("Start", id="limits-start", className="primary-action"),
-                html.Button("Redo", id="limits-redo", disabled=True),
-                html.Button("Skip", id="limits-skip", disabled=True),
-                html.Button("Finish", id="limits-finish", disabled=True),
+            ], className="row bottom"),
+        ], id="limits-idle"),
+        html.P(id="limits-message", className="muted"),
+        html.Div([
+            html.H2("Not running.", id="limits-move", className="move", **{"aria-live": "polite"}),
+            html.P(id="limits-detail", className="muted"),
+        ], id="limits-move-block", className="move-block", style={"display": "none"}),
+        html.Div([
+            html.Progress(id="limits-progress", value="0", max="1"),
+            html.Canvas(id="limits-canvas", width=640, height=600),
+            html.Div([
+                html.Button("Redo (r)", id="limits-redo", disabled=True),
+                html.Button("Skip (s)", id="limits-skip", disabled=True),
+                html.Button("Finish", id="limits-finish", disabled=True, className="primary-action"),
                 html.Button("Stop", id="limits-stop", disabled=True),
-            ], className="monitoring-actions"),
-        ], className="monitoring-controls"),
-        html.Pre(id="limits-message"),
-        html.H2("Not running.", id="limits-move", **{"aria-live": "polite"}),
-        html.P(id="limits-detail"),
+            ], className="row centered"),
+        ], id="limits-running", style={"display": "none"}),
         html.Div([
             html.Div([
-                html.Label("Saved session (.csv or .json)"),
-                dcc.Input(id="limits-session", type="text", style={"width": "28rem", "maxWidth": "100%"}),
-            ], className="monitoring-field"),
-            html.Div([
+                html.Label([html.Span("Recent sessions"),
+                            dcc.Dropdown(id="limits-recent", searchable=False)], className="field wide"),
+                html.Label([html.Span("Saved session (.csv or .json)"),
+                            dcc.Input(id="limits-session", type="text")], className="field wide"),
                 html.Button("Show suggestion", id="limits-show"),
-                html.Button("Apply limits", id="limits-apply", disabled=True),
-            ], className="monitoring-actions"),
-        ], className="monitoring-controls"),
-        html.Div(id="limits-result"),
+            ], className="row bottom"),
+            dcc.Loading(html.Div(id="limits-result"), type="dot"),  # a long session takes a moment to read
+            html.Div(html.Button("Apply limits", id="limits-apply", disabled=True, className="primary-action"),
+                     className="row"),
+            html.Div(id="limits-apply-result"),
+        ], id="limits-saved"),
         dcc.Store(id="limits-suggestion"),
-    ], id="limits-panel", className="settings-panel")
+        dcc.Store(id="limits-filled"),
+        id="limits-panel",
+    )

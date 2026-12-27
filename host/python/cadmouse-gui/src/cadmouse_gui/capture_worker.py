@@ -11,9 +11,11 @@ import signal
 import threading
 import time
 
-from cadmouse import limits, view
+from cadmouse import limits, transport, view
 from cadmouse.capture import lost_frames
 from cadmouse.trial import run_trial
+
+from .activity import follow_transport
 
 BATCH_SECONDS = 0.05
 SCENE_SECONDS = 1 / 30
@@ -33,6 +35,17 @@ def _follow_dashboard(stop):
             stop.set()
 
         threading.Thread(target=stop_with_parent, daemon=True).start()
+
+
+def _forward_protocol(messages):
+    """Send this thread's protocol lines to the dashboard's activity log."""
+    def send(direction, line):
+        try:
+            messages.put_nowait(("log", direction, line))
+        except queue.Full:
+            pass
+
+    return follow_transport(threading.get_ident(), send)
 
 
 def describe_scene(trial):
@@ -65,6 +78,7 @@ def run_try(recorder, stop, messages, commands):
         commands: Queue of Trial.command() argument tuples.
     """
     _follow_dashboard(stop)
+    handler = _forward_protocol(messages)
     settings = None
     sent_at = 0.0
 
@@ -92,6 +106,7 @@ def run_try(recorder, stop, messages, commands):
         )
     except Exception as failure:  # reported to the dashboard instead of dying silently
         error = str(failure)
+    transport.logger.removeHandler(handler)
     messages.put(("done", summary, error))
 
 
@@ -122,6 +137,7 @@ def run_recording(recorder, path, duration, stop, messages, commands=None, round
         rounds: Run a guided limit session with this many rounds instead of a plain recording.
     """
     _follow_dashboard(stop)
+    handler = _forward_protocol(messages)
     batch = []
     frames = lost = 0
     previous = None
@@ -157,5 +173,6 @@ def run_recording(recorder, path, duration, stop, messages, commands=None, round
             )
     except Exception as failure:  # reported to the dashboard instead of dying silently
         error = str(failure)
+    transport.logger.removeHandler(handler)
     messages.put(("frames", batch, frames, lost))
     messages.put(("done", summary, error))
