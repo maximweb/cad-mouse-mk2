@@ -35,6 +35,7 @@ from .settings import (
 )
 from .recorder import manifest_path_for, record, record_to_csv
 from .transport import ProtocolError, exchange
+from .tuning import open_during_capture, try_parameters, write_changes
 
 logger = logging.getLogger(__name__)
 
@@ -311,8 +312,7 @@ def record_limits(args):
     if args.rounds < limits.ROUNDS:
         raise UsageError(f"--rounds must be at least {limits.ROUNDS}")
     path = args.out or Path.home() / "cadmouse-recordings" / f"limits-{datetime.now():%Y%m%d-%H%M%S}.csv"
-    manifest = manifest_path_for(path)
-    existed = path.exists()
+    manifest_path_for(path)
     guided = interactive(args)
 
     say(describe_intro(args.rounds))
@@ -329,35 +329,12 @@ def record_limits(args):
     session = limits.Session(
         random.randrange(10000), lambda event: say(describe_event(event)), rounds=args.rounds, confirm=guided
     )
-    stop = threading.Event()
-    rows = 0
-
-    def on_frame(frame):
-        nonlocal rows
-        for key in pressed():
-            if key == "r":
-                session.redo()
-            elif key == "s":
-                session.skip()
-            elif key == "" and session.reviewing:
-                session.finish()
-        session.feed(rows, frame["timestamp_us"] / 1e6, frame["pose"])
-        rows += 1
-        if session.done:
-            stop.set()
-
-    try:
-        with single_keys(sys.stdin) as pressed:
-            summary = record_to_csv(
-                path, None, port=args.port, serial_number=args.serial_number, stop=stop, on_frame=on_frame
-            )
-    except BaseException:
-        if not rows and not existed:  # leave no empty file behind when the capture never started
-            path.unlink(missing_ok=True)
-        raise
-    description = json.loads(manifest.read_text(encoding="utf-8"))
-    description.update(seed=session.seed, rounds=session.rounds, moves=session.records)
-    manifest.write_text(json.dumps(description, indent=2) + "\n", encoding="utf-8")
+    commands = {"r": "redo", "s": "skip", "": "finish"}
+    with single_keys(sys.stdin) as pressed:
+        summary = limits.record_session(
+            path, session, commands=lambda: [commands.get(key) for key in pressed()],
+            port=args.port, serial_number=args.serial_number, recorder=record_to_csv,
+        )
     if not session.records:
         raise RuntimeError(f"no moves were recorded ({summary['end']}); see {path}")
     _, suggestion = limits.load_session(path)
@@ -393,28 +370,17 @@ def apply_limits(connection, suggestion, session_path, confirm=None):
     confirm, if given, is called with the number of changes and must return True to go ahead.
     """
     current = fetch_settings(connection)
-    changes = {}
-    for row in suggestion:
-        row["current"] = current[row["setting"]]
-        if row["suggested"] is not None and abs(row["suggested"] - row["current"]) > 1e-4:
-            changes[row["setting"]] = row["suggested"]
+    changes = limits.limit_changes(suggestion, current)
     if not changes:
         return {"applied": {}, "backup": None}, "Nothing to change."
     if confirm is not None and not confirm(len(changes)):
         return {"applied": {}, "backup": None}, "Nothing applied."
-    backup = session_path.with_name(f"{session_path.stem}-backup-{datetime.now():%Y%m%d-%H%M%S}.json")
-    return write_changes(connection, changes, current, backup)
+    return save_changes(connection, changes, current, limits.backup_path(session_path))
 
 
-def write_changes(connection, changes, current, backup):
-    """Save the current settings to backup, then write the changed ones."""
-    backup.parent.mkdir(parents=True, exist_ok=True)
-    write_snapshot(backup, current)
-    assignments, _ = prepare_patch(changes, current)
-    applied = {}
-    for name, expected, wire_value in assignments:
-        response = exchange(connection, f"SET_PARAMETER {name}={wire_value}")
-        applied[name] = verify_set_response(name, expected, response)
+def save_changes(connection, changes, current, backup):
+    """Write the changes with a backup and describe the result."""
+    applied = write_changes(connection, changes, current, backup)
     text = "\n".join(f"OK {name}={value}" for name, value in applied.items())
     text += f"\nPrevious settings saved to {backup}; restore them with: cadmouse apply {backup}"
     return {"applied": applied, "backup": str(backup)}, text
@@ -446,19 +412,6 @@ def draw_try(output, values, device, comparing, braille, motion=None, speed=1.0)
     ]
 
 
-def open_during_capture(port, serial_number, timeout=10):
-    """Open the settings port while the capture stream runs; it may appear shortly after the HID interface."""
-    deadline = time.monotonic() + timeout
-    while True:
-        try:
-            connection, _ = connect_settings_port(port, serial_number)
-            return connection
-        except (RuntimeError, ProtocolError, TimeoutError, serial.SerialException):
-            if time.monotonic() >= deadline:
-                raise
-            time.sleep(0.25)
-
-
 def try_settings(args):
     """Show the live pose with adjustable powers; offer to write them at the end."""
     if args.json or not interactive(args):
@@ -478,12 +431,7 @@ def try_settings(args):
     speed_mode, speed, last_us = True, 1.0, None
 
     def send(settings):
-        """Make the device filter with these powers, without saving them."""
-        for name in TRIED:
-            assignments, _ = prepare_patch({name: settings[name]}, device)
-            _, expected, wire_value = assignments[0]
-            response = exchange(connection, f"TRY_PARAMETER {name}={wire_value}")
-            verify_set_response(name, expected, response)
+        try_parameters(connection, {name: settings[name] for name in TRIED}, device)
 
     def on_start(context):
         nonlocal connection, screen
@@ -562,7 +510,7 @@ def try_settings(args):
     connection, _ = connect_settings_port(args.port, args.serial_number)
     backup = Path.home() / "cadmouse-recordings" / f"try-backup-{datetime.now():%Y%m%d-%H%M%S}.json"
     with connection:
-        _, text = write_changes(connection, changes, fetch_settings(connection), backup)
+        _, text = save_changes(connection, changes, fetch_settings(connection), backup)
     return dict(values), text
 
 

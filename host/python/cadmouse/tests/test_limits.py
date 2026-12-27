@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from cadmouse import cli, limits
+from cadmouse import cli, limits, tuning
 from cadmouse.settings import PARAMETER_TYPES
 
 # Pose axis and sign each move drives, as a device would report it.
@@ -204,7 +204,7 @@ def test_suggest_and_apply_from_a_session_file(tmp_path, monkeypatch, capsys):
     connection = MagicMock()
     monkeypatch.setattr(cli, "connect_settings_port", lambda *args: (connection, "port"))
     monkeypatch.setattr(cli, "fetch_settings", lambda connection: __import__("cadmouse").settings.parse_settings(device))
-    monkeypatch.setattr(cli, "exchange", exchange)
+    monkeypatch.setattr(tuning, "exchange", exchange)
     monkeypatch.setattr("sys.stdin", io.StringIO(""))
     assert cli.main(["limits", "apply", str(path)]) == 2  # no terminal to confirm in
     assert not sent

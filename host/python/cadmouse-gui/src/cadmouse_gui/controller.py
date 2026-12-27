@@ -7,9 +7,10 @@ import queue
 import threading
 import time
 
-from cadmouse import DeviceSession, list_candidate_ports, probe_ports
+from cadmouse import DeviceSession, limits, list_candidate_ports, probe_ports
 from cadmouse.discovery import identify_device_ports, usb_ports
 from cadmouse.transport import ProtocolError, serial
+from cadmouse.tuning import write_changes
 
 
 MIN_POLL_INTERVAL_SECONDS = 0.1
@@ -184,6 +185,15 @@ class DeviceController:
                 return session.get_settings()
             if operation == "apply":
                 return session.apply_settings(args[0])
+            if operation == "apply-limits":
+                suggestion, session_path = args
+                current = session.get_settings()
+                changes = limits.limit_changes(suggestion, current)
+                if not changes:
+                    return {"applied": {}, "backup": None}
+                backup = limits.backup_path(session_path)
+                applied = write_changes(session.connection, changes, current, backup)
+                return {"applied": applied, "backup": str(backup)}
             if operation == "calibration":
                 return session.calibration(args[0])
             if operation == "maintenance":

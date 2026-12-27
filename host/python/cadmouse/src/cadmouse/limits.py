@@ -7,13 +7,16 @@ nothing prints: progress is reported as events for a command line or graphical f
 
 from collections import namedtuple
 import csv
+from datetime import datetime
 import json
 import math
 from pathlib import Path
 import random
 from statistics import median
+import threading
 
 from .capture import POSE_NAMES
+from .recorder import manifest_path_for, record_to_csv
 from .settings import FLOAT_BOUNDS
 
 #: Move name to (instruction, pose axis, sign of that axis).
@@ -116,6 +119,7 @@ class Session:
         self._order = self._rounds(MOVES, first=1)
         self._records = [None] * len(self._order)
         self._index = 0
+        self._rows = 0
         self._repeated = False
         self._finished = False
         self._rest()
@@ -152,6 +156,17 @@ class Session:
             name, number = self._order[self._index]
             move = move or name
         self._on_event(Event(kind, move, self._index, len(self._order), number, seen))
+
+    def add_frame(self, frame):
+        """Advance the session by the next frame of its recording."""
+        self.feed(self._rows, frame["timestamp_us"] / 1e6, frame["pose"])
+        self._rows += 1
+
+    def command(self, name):
+        """Carry out "redo", "skip" or "finish"; other names are ignored."""
+        action = {"redo": self.redo, "skip": self.skip, "finish": self.finish}.get(name)
+        if action:
+            action()
 
     def redo(self):
         """Discard the previous move and ask for it again."""
@@ -354,3 +369,70 @@ def load_session(path):
     if not records:
         raise ValueError(f"{path} contains no recorded moves")
     return description, suggest_limits(records, current, rounds)
+
+
+def record_session(path, session, commands=lambda: (), port=None, serial_number=None, stop=None, on_frame=None,
+                   recorder=record_to_csv):
+    """Record a guided session and add its moves to the recording's description.
+
+    Args:
+        path: CSV file to write.
+        session: Session that receives the frames.
+        commands: Called with every frame; returns the pending Session.command() names.
+        port: Settings CLI port; found automatically when omitted.
+        serial_number: USB serial number to select one of several devices.
+        stop: Optional threading.Event that ends the recording; it is also set when the session ends.
+        on_frame: Optional callback that also receives each frame.
+        recorder: Replacement for cadmouse.recorder.record_to_csv().
+
+    Returns:
+        The recorder's summary.
+    """
+    path = Path(path)
+    stop = stop or threading.Event()
+    existed = path.exists()
+    frames = 0
+
+    def handle(frame):
+        nonlocal frames
+        frames += 1
+        for name in commands():
+            session.command(name)
+        session.add_frame(frame)
+        if session.done:
+            stop.set()
+        if on_frame is not None:
+            on_frame(frame)
+
+    try:
+        summary = recorder(path, None, port=port, serial_number=serial_number, stop=stop, on_frame=handle)
+    except BaseException:
+        if not frames and not existed:  # leave no empty file behind when the capture never started
+            path.unlink(missing_ok=True)
+        raise
+    manifest = manifest_path_for(path)
+    description = json.loads(manifest.read_text(encoding="utf-8"))
+    description.update(seed=session.seed, rounds=session.rounds, moves=session.records)
+    manifest.write_text(json.dumps(description, indent=2) + "\n", encoding="utf-8")
+    return summary
+
+
+def limit_changes(suggestion, current):
+    """Return the suggested limits that differ from the device's.
+
+    Args:
+        suggestion: Rows of suggest_limits(); their "current" values are updated from current.
+        current: Settings mapping as read from the device.
+    """
+    changes = {}
+    for row in suggestion:
+        row["current"] = current[row["setting"]]
+        if row["suggested"] is not None and abs(row["suggested"] - row["current"]) > 1e-4:
+            changes[row["setting"]] = row["suggested"]
+    return changes
+
+
+def backup_path(session_path):
+    """Return a new file next to a session for the settings it is about to replace."""
+    session_path = Path(session_path)
+    return session_path.with_name(f"{session_path.stem}-backup-{datetime.now():%Y%m%d-%H%M%S}.json")

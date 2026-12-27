@@ -3,6 +3,7 @@
 import base64
 import binascii
 import json
+from pathlib import Path
 import math
 from datetime import datetime, timedelta, timezone
 
@@ -11,10 +12,12 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 from werkzeug.serving import WSGIRequestHandler
 
+from cadmouse import limits
 from cadmouse.settings import PARAMETER_TYPES
 from .capture_session import CaptureSession
 from .capture_view import capture_figure, capture_section, capture_status
 from .controller import DeviceController, MAX_POLL_INTERVAL_SECONDS, MIN_POLL_INTERVAL_SECONDS
+from .limits_view import guide_text, limits_section, suggestion_table
 
 
 SETTING_METADATA = {
@@ -705,6 +708,7 @@ def create_app(controller=None, capture=None):
                 }),
             dcc.Interval(id="display-tick", interval=1000),
         ]),
+        limits_section(),
         capture_section(),
     ], id="dashboard", className="theme-auto")
 
@@ -962,6 +966,31 @@ def create_app(controller=None, capture=None):
                     [no_update] * len(ids), no_update, no_update)
 
     @app.callback(
+        Output("action-status", "children", allow_duplicate=True),
+        Output("loaded-settings", "data", allow_duplicate=True),
+        Output({"type": "setting", "name": ALL}, "value", allow_duplicate=True),
+        Input("limits-apply", "n_clicks"),
+        State("limits-suggestion", "data"),
+        State({"type": "setting", "name": ALL}, "id"),
+        prevent_initial_call=True,
+    )
+    def apply_limits(_clicks, suggestion, ids):
+        unchanged = [no_update] * len(ids)
+        try:
+            if not suggestion:
+                raise ValueError("Run a session or show a saved one first.")
+            result = controller.call("apply-limits", suggestion["rows"], suggestion["path"])
+            if not result["applied"]:
+                return "The device already has these limits.", no_update, unchanged
+            settings = controller.call("settings")
+        except (RuntimeError, ValueError, OSError) as error:
+            return f"Error: {error}", no_update, unchanged
+        message = f"Applied: {json.dumps(result['applied'])}\nPrevious settings saved to {result['backup']}"
+        return message, settings, [
+            setting_value_to_control(item["name"], settings.get(item["name"])) for item in ids
+        ]
+
+    @app.callback(
         Output("connection-status", "children"), Output("telemetry-status", "children"),
         Output("latest-values", "children"), Output("sensor-graph", "figure"),
         Output("hid-graph", "figure"), Output("display-tick", "interval"),
@@ -999,6 +1028,68 @@ def create_app(controller=None, capture=None):
             return "Starting; the device reboots first."
         except (RuntimeError, ValueError, OSError) as error:
             return f"Error: {error}"
+
+    @app.callback(
+        Output("limits-message", "children"),
+        Input("limits-start", "n_clicks"), Input("limits-stop", "n_clicks"),
+        Input("limits-redo", "n_clicks"), Input("limits-skip", "n_clicks"), Input("limits-finish", "n_clicks"),
+        State("limits-rounds", "value"),
+        prevent_initial_call=True,
+    )
+    def control_limits(_start, _stop, _redo, _skip, _finish, rounds):
+        action = ctx.triggered_id.removeprefix("limits-")
+        try:
+            if action == "start":
+                capture.start_limits(rounds)
+                return "Starting; the device reboots first."
+            if action == "stop":
+                capture.stop()
+                return "Stopping."
+            capture.command(action)
+            return ""
+        except (RuntimeError, ValueError, OSError) as error:
+            return f"Error: {error}"
+
+    @app.callback(
+        Output("limits-move", "children"), Output("limits-detail", "children"),
+        Output("limits-start", "disabled"), Output("limits-redo", "disabled"),
+        Output("limits-skip", "disabled"), Output("limits-finish", "disabled"),
+        Output("limits-stop", "disabled"), Output("limits-session", "value"),
+        Input("capture-tick", "n_intervals"),
+        State("limits-session", "value"),
+    )
+    def display_limits(_tick, session_path):
+        state = capture.snapshot()
+        running = state["state"] in ("starting", "recording", "stopping")
+        guided = state["kind"] == "limits" and state["state"] == "recording"
+        reviewing = guided and state["guide"]["reviewing"]
+        # A finished session fills the file field once, which then shows its suggestion.
+        finished = state["kind"] == "limits" and state["state"] == "finished"
+        path = str(state["path"]) if finished else None
+        return (
+            *guide_text(state), running, not guided, not guided or reviewing, not reviewing,
+            not (running and state["kind"] == "limits"),
+            path if path and path != session_path else no_update,
+        )
+
+    @app.callback(
+        Output("limits-result", "children"), Output("limits-suggestion", "data"),
+        Output("limits-apply", "disabled"),
+        Input("limits-show", "n_clicks"), Input("limits-session", "value"),
+        prevent_initial_call=True,
+    )
+    def show_suggestion(_clicks, path):
+        if not path:
+            return None, None, True
+        # Typing a path changes the value on every key; read it once the button is pressed or it names a file.
+        if ctx.triggered_id == "limits-session" and not Path(path).expanduser().is_file():
+            return None, None, True
+        path = Path(path).expanduser()
+        try:
+            _, rows = limits.load_session(path)
+        except ValueError as error:
+            return f"Error: {error}", None, True
+        return suggestion_table(rows), {"path": str(path), "rows": rows}, False
 
     @app.callback(
         Output("capture-status", "children"), Output("capture-graph", "figure"),

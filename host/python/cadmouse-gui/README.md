@@ -36,6 +36,14 @@ The pose panel shows translation in mm on the left and rotation in degrees on th
 the CSV file keeps rotation in radians.
 A recording grows by roughly 17 MB per minute. Stop the recording before stopping the server.
 
+## Find your limits
+
+The **Find your limits** section runs the same guided search as `cadmouse limits`: it shows one move
+at a time, with **Redo** and **Skip** buttons (or the `r` and `s` keys), and **Finish** after the
+last one. It then lists the suggested limits next to your current ones. **Apply limits** writes them
+and saves the previous settings next to the session; it needs a connected device. Sessions are the
+same files the command line uses, so **Show suggestion** also opens one recorded there.
+
 ## Use
 
 Choose a theme with the Auto, Light, or Dark icon button in the top-right;

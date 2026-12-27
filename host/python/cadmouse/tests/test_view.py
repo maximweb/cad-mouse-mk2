@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from cadmouse import cli, limits, view
+from cadmouse import cli, limits, tuning, view
 
 
 def test_bars_grow_towards_the_sign():
@@ -84,13 +84,14 @@ def test_try_changes_powers_live_and_writes_them_on_request(monkeypatch, capsys,
         return {name: value}
 
     written = {}
-    monkeypatch.setattr(cli, "exchange", exchange)
+    monkeypatch.setattr(tuning, "exchange", exchange)
+    monkeypatch.setattr(tuning, "connect_settings_port", lambda *args: (MagicMock(), "port"))
     monkeypatch.setattr(cli, "record", record)
     monkeypatch.setattr(cli, "single_keys", single_keys)
     monkeypatch.setattr(cli, "interactive", lambda args: True)
     monkeypatch.setattr(cli, "connect_settings_port", lambda *args: (MagicMock(), "port"))
     monkeypatch.setattr(cli, "fetch_settings", lambda connection: settings)
-    monkeypatch.setattr(cli, "write_changes",
+    monkeypatch.setattr(cli, "save_changes",
                         lambda connection, changes, current, backup: written.update(changes) or ({}, "written"))
     monkeypatch.setattr("sys.stdin", io.StringIO("y\n"))
     assert cli.main(["try"]) == 0

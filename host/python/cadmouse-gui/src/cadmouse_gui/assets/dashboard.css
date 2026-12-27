@@ -887,3 +887,14 @@ body:has(#dashboard.theme-dark) {
         max-width: 660px;
     }
 }
+
+#dashboard .limits-table {
+    border-collapse: collapse;
+    font-size: 0.85rem;
+}
+
+#dashboard .limits-table th,
+#dashboard .limits-table td {
+    padding: 0.2rem 0.75rem 0.2rem 0;
+    text-align: left;
+}

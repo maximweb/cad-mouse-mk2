@@ -8,18 +8,27 @@ import queue
 import threading
 import time
 
+from cadmouse import limits
 from cadmouse.recorder import manifest_path_for, record_to_csv
 
 from .capture_worker import run_recording
+from .limits_view import event_message
 
 # About six seconds at the RP2350 frame rate; the plots only show the recent past.
 BUFFER_FRAMES = 4096
 DEFAULT_FOLDER = Path.home() / "cadmouse-recordings"
 
 
-def default_path():
+def default_path(prefix="capture"):
     """Return a new timestamped recording path."""
-    return DEFAULT_FOLDER / f"capture-{datetime.now():%Y%m%d-%H%M%S}.csv"
+    return DEFAULT_FOLDER / f"{prefix}-{datetime.now():%Y%m%d-%H%M%S}.csv"
+
+
+def _new_state(kind="capture", state="idle", path=None):
+    return {"kind": kind, "state": state, "path": path, "frames": 0, "lost": 0, "summary": None, "error": None,
+            "suggestion": None,
+            "guide": {"move": None, "index": 0, "total": 0, "round": None, "message": "",
+                      "reviewing": False, "complete": False}}
 
 
 class CaptureSession:
@@ -37,7 +46,8 @@ class CaptureSession:
         self._frames = deque(maxlen=BUFFER_FRAMES)
         self._stop = None
         self._thread = None
-        self._state = {"state": "idle", "path": None, "frames": 0, "lost": 0, "summary": None, "error": None}
+        self._state = _new_state()
+        self._commands = None
         self._started = None
 
     def start(self, path=None, duration=None):
@@ -51,7 +61,31 @@ class CaptureSession:
             RuntimeError: A recording is already running.
             ValueError: The path or the time limit is not usable.
         """
-        path = Path(path).expanduser() if path else default_path()
+        self._start("capture", path, duration, None)
+
+    def start_limits(self, rounds=limits.ROUNDS, path=None):
+        """Start a guided limit session, recorded like any other capture.
+
+        Args:
+            rounds: Repetitions of every move.
+            path: CSV file to create; a timestamped file in the default folder when empty.
+
+        Raises:
+            RuntimeError: A recording is already running.
+            ValueError: The path or the number of rounds is not usable.
+        """
+        if rounds is None or rounds < limits.ROUNDS or rounds != int(rounds):
+            raise ValueError(f"Rounds must be a whole number of at least {limits.ROUNDS}")
+        self._start("limits", path, None, int(rounds))
+
+    def command(self, name):
+        """Send "redo", "skip" or "finish" to a running limit session."""
+        with self._lock:
+            if self._running() and self._commands is not None:
+                self._commands.put(name)
+
+    def _start(self, kind, path, duration, rounds):
+        path = Path(path).expanduser() if path else default_path(kind)
         if path.suffix.lower() != ".csv":
             raise ValueError("The recording file must end in .csv")
         manifest = manifest_path_for(path)
@@ -64,9 +98,10 @@ class CaptureSession:
                 raise RuntimeError("A recording is already running")
             self._frames.clear()
             self._stop = self._context.Event()
-            self._state = {"state": "starting", "path": path, "frames": 0, "lost": 0, "summary": None, "error": None}
+            self._state = _new_state(kind, "starting", path)
+            self._commands = self._context.Queue() if rounds is not None else None
             self._started = None
-            self._thread = threading.Thread(target=self._run, args=(path, duration), name="cadmouse-capture")
+            self._thread = threading.Thread(target=self._run, args=(path, duration, rounds), name="cadmouse-capture")
             self._thread.start()
 
     def _running(self):
@@ -89,6 +124,7 @@ class CaptureSession:
         """Return the current status and a copy of the most recent frames."""
         with self._lock:
             state = dict(self._state)
+            state["guide"] = dict(state["guide"])
             state["recent"] = list(self._frames)
             state["elapsed_s"] = time.monotonic() - self._started if self._started else 0.0
         path = state["path"]
@@ -104,11 +140,32 @@ class CaptureSession:
             self._frames.extend(frames)
             self._state.update(frames=total, lost=lost)
 
-    def _record(self, path, duration):
+    def _on_event(self, event):
+        with self._lock:
+            guide = self._state["guide"]
+            kind = event["kind"]
+            guide["total"] = event["total"]
+            guide["reviewing"] = kind == "review"
+            if kind in ("review", "finished"):
+                guide["complete"] = True
+                return
+            if kind == "prompt":
+                # Feedback on a rejected move stays while the same move is asked again.
+                if event["index"] != guide["index"]:
+                    guide["message"] = ""
+                guide.update(move=event["move"], index=event["index"], round=event["round"])
+                return
+            guide["message"] = event_message(event)
+            if kind == "redo":
+                guide["index"] = event["index"]
+                guide["complete"] = False
+
+    def _record(self, path, duration, rounds):
         """Start the recording process and collect its messages until it has finished."""
         messages = self._context.Queue(maxsize=100)
         process = self._context.Process(
-            target=run_recording, args=(self._recorder, path, duration, self._stop, messages)
+            target=run_recording,
+            args=(self._recorder, path, duration, self._stop, messages, self._commands, rounds),
         )
         process.start()
         try:
@@ -125,6 +182,9 @@ class CaptureSession:
                 if message[0] == "frames":
                     self._on_frames(*message[1:])
                     continue
+                if message[0] == "event":
+                    self._on_event(message[1])
+                    continue
                 _, summary, error = message
                 if error:
                     raise RuntimeError(error)
@@ -132,17 +192,24 @@ class CaptureSession:
         finally:
             process.join()
 
-    def _run(self, path, duration):
-        summary = error = port = None
+    def _run(self, path, duration, rounds):
+        summary = error = port = suggestion = None
         try:
             port = self._controller.call("suspend")
-            summary = self._record(path, duration)
+            summary = self._record(path, duration, rounds)
         except Exception as failure:  # shown in the dashboard; a thread must not die silently
             error = str(failure)
         try:
             self._controller.call("resume", port)
         except Exception as failure:
             error = error or f"recording finished, but reconnecting failed: {failure}"
+        if rounds is not None and not error:
+            try:
+                _, suggestion = limits.load_session(path)
+            except ValueError as failure:  # for example a session that was stopped before its first move
+                error = str(failure)
         with self._lock:
-            self._state.update(state="failed" if error else "finished", summary=summary, error=error)
+            self._state.update(
+                state="failed" if error else "finished", summary=summary, error=error, suggestion=suggestion
+            )
             self._started = None
