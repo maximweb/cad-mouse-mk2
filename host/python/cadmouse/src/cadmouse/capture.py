@@ -14,6 +14,9 @@ TIMESTAMP_WRAP_US = 2**32
 FLAG_DT_FALLBACK = 0x01
 FLAG_FIRST_SAMPLE = 0x02
 FLAG_OVERFLOW = 0x04
+FLAG_MASK = 0x07
+COUNTER_SHIFT = 3
+COUNTER_MODULO = 32
 
 RAW_NAMES = (
     "s1_x", "s1_y", "s1_z",
@@ -38,7 +41,7 @@ def decode_frame(payload):
         payload: Bytes after the report ID, exactly 63 bytes long.
 
     Returns:
-        dict with seq, timestamp_us, flags, raw (mT), pose, and output lists.
+        dict with seq, timestamp_us, flags, counter, raw (mT), pose, and output lists.
 
     Raises:
         CaptureFrameError: If the payload has the wrong length.
@@ -53,7 +56,8 @@ def decode_frame(payload):
     return {
         "seq": seq,
         "timestamp_us": timestamp_us,
-        "flags": flags,
+        "flags": flags & FLAG_MASK,
+        "counter": flags >> COUNTER_SHIFT,
         "raw_mT": [count / RAW_COUNTS_PER_MT for count in raw_counts],
         "raw_counts": list(raw_counts),
         "pose": list(pose),
@@ -82,8 +86,11 @@ def unwrap_timestamps(timestamps):
     return unwrapped
 
 
-def sequence_gaps(sequences):
-    """Count missing publications between consecutive frames.
+def skipped_samples(sequences):
+    """Count sensor samples that the filter never consumed.
+
+    This is expected, because the filter is slower than the sensor and takes the latest sample.
+    It does not indicate lost frames; use lost_frames() for that.
 
     Args:
         sequences: Iterable of seq values in capture order.
@@ -96,6 +103,24 @@ def sequence_gaps(sequences):
     for value in sequences:
         if previous is not None and value > previous + 1:
             missing += value - previous - 1
+        previous = value
+    return missing
+
+
+def lost_frames(counters):
+    """Count frames that were produced but not received.
+
+    Args:
+        counters: Iterable of frame counters (modulo 32) in capture order.
+
+    Returns:
+        Number of missing frames. A run of 32 or more is undercounted.
+    """
+    missing = 0
+    previous = None
+    for value in counters:
+        if previous is not None:
+            missing += (value - previous - 1) % COUNTER_MODULO
         previous = value
     return missing
 

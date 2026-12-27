@@ -5,6 +5,16 @@
 #include "hid_capture_ring.h"
 
 namespace {
+    void test_frame_counter_keeps_the_flag_bits_and_wraps_at_32()
+    {
+        HidCaptureFrame frame{};
+        frame.flags = HidCaptureFrame::FLAG_DT_FALLBACK | HidCaptureFrame::FLAG_OVERFLOW;
+
+        frame.setCounter(33);
+
+        TEST_ASSERT_EQUAL_HEX8(0x0D, frame.flags);
+    }
+
     void test_frame_packs_little_endian_fields_in_63_bytes()
     {
         HidCaptureFrame frame{};
@@ -95,6 +105,7 @@ int main()
 {
     UNITY_BEGIN();
     RUN_TEST(test_frame_packs_little_endian_fields_in_63_bytes);
+    RUN_TEST(test_frame_counter_keeps_the_flag_bits_and_wraps_at_32);
     RUN_TEST(test_quantizers_round_and_clamp);
     RUN_TEST(test_ring_is_fifo_and_rejects_pushes_when_full);
     RUN_TEST(test_capture_request_needs_magic_and_its_complement);

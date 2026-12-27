@@ -86,14 +86,16 @@ little-endian and packed in this order:
 | -----: | ---: | --------- | ----------------------------------------------------------------------------------- |
 |      0 |    4 | `uint32`  | `seq`: CoreMailbox raw publication count divided by two                             |
 |      4 |    4 | `uint32`  | `timestamp_us`: Core 0 `micros()` at publication; wraps after about 71.6 minutes    |
-|      8 |    1 | `uint8`   | `flags`: bit 0 dt fallback, bit 1 first sample, bit 2 overflow before this frame    |
+|      8 |    1 | `uint8`   | `flags`: bit 0 dt fallback, bit 1 first sample, bit 2 overflow, bits 3-7 counter   |
 |      9 |   18 | `int16`×9 | Raw sensors `s1_x`…`s3_z` as 12-bit counts; mT = count / 7.7                       |
 |     27 |   24 | `float32`×6 | EKF pose `x,y,z,rx,ry,rz` before normalization; rotation in radians               |
 |     51 |   12 | `int16`×6 | Final normalized axes `x,y,z,rx,ry,rz`; ±32767 is full scale                        |
 
 Frames are queued in a fixed 64-frame ring on Core 1. When the ring is full, the newest frame
 is dropped and the next queued frame carries the overflow flag, so the host can see the loss.
-The host can also detect drops from gaps in `seq`.
+The frame counter (flag bits 3-7, modulo 32) advances for every produced frame, so gaps in it show
+how many frames were lost. Gaps in `seq` are normal: the filter consumes only the latest sensor
+sample, so samples it never saw have no frame.
 
 ## HID LED Master Control
 

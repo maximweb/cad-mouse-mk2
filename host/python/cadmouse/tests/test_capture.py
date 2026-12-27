@@ -44,9 +44,21 @@ def test_unwrap_timestamps_handles_the_32_bit_wrap():
     assert capture.unwrap_timestamps(raw) == [4294967000, 4294967290, 4294967296 + 100, 4294967296 + 300]
 
 
-def test_sequence_gaps_counts_missing_publications_only():
-    assert capture.sequence_gaps([1, 2, 3]) == 0
-    assert capture.sequence_gaps([1, 2, 5, 6]) == 2
+def test_skipped_samples_counts_missing_publications_only():
+    assert capture.skipped_samples([1, 2, 3]) == 0
+    assert capture.skipped_samples([1, 2, 5, 6]) == 2
+
+
+def test_lost_frames_follows_the_wrapping_counter():
+    assert capture.lost_frames([30, 31, 0, 1]) == 0
+    assert capture.lost_frames([31, 2]) == 2
+
+
+def test_decode_frame_separates_counter_and_flags():
+    payload = bytearray(capture.FRAME_SIZE)
+    payload[8] = (17 << capture.COUNTER_SHIFT) | capture.FLAG_OVERFLOW
+    frame = capture.decode_frame(payload)
+    assert (frame["counter"], frame["flags"]) == (17, capture.FLAG_OVERFLOW)
 
 
 def test_dt_uses_the_firmware_fallback_flag():

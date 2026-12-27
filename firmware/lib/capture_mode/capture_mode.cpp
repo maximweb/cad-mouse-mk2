@@ -13,6 +13,7 @@ namespace CaptureMode {
         SpscFrameRing<RING_CAPACITY, HidCaptureFrame::SIZE> g_ring;
         volatile bool g_active = false;
         bool g_overflow_pending = false; // Core 1 only
+        uint8_t g_frame_counter = 0;     // Core 1 only
     }
 
     void begin()
@@ -41,6 +42,8 @@ namespace CaptureMode {
         if (g_overflow_pending) {
             frame.flags |= HidCaptureFrame::FLAG_OVERFLOW;
         }
+        // Counts dropped frames too, so a full ring shows up as a gap on the host.
+        frame.setCounter(g_frame_counter++);
         uint8_t bytes[HidCaptureFrame::SIZE];
         frame.pack(bytes);
         g_overflow_pending = !g_ring.push(bytes);

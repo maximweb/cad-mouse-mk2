@@ -38,6 +38,21 @@ python tools/serial_settings.py maintenance reset-runtime-defaults
 python tools/serial_settings.py maintenance factory-reset --confirm
 ```
 
+## Recording the capture stream
+
+Needs the extra dependency: `python -m pip install -e "host/python/cadmouse[capture]"`.
+
+```sh
+cadmouse capture record --seconds 60 --out run.csv
+```
+
+The command reboots the device into capture mode, records the HID stream, and reboots it back.
+The device does not move the pointer or report buttons while recording. The summary shows the
+frame rate, timing, lost frames and how the recording ended (`silence` means the stream stopped).
+A program that holds the HID device exclusively, such as a vendor driver, may prevent recording.
+
+## Ports and discovery
+
 `ports` lists serial-port names and available metadata without opening ports,
 including the USB interface name (`iInterface`). pyserial supplies it on Linux;
 on macOS it is read with `ioreg`, and on Windows with PowerShell. The `ROLE`

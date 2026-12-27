@@ -139,3 +139,22 @@ def test_warnings_are_logged_by_default_without_color_when_captured(monkeypatch,
     assert "WARNING  test_cli" in error_output and "port is busy" in error_output
     assert "not shown" not in error_output
     assert "\x1b[" not in error_output
+
+
+def test_capture_record_writes_frames_and_prints_the_summary(monkeypatch, capsys, tmp_path):
+    def fake_record(duration, on_frame, port, serial_number):
+        on_frame({
+            "counter": 1, "seq": 2, "timestamp_us": 3, "flags": 0,
+            "raw_mT": [0.5] * 9, "pose": [1.0] * 6, "output": [0.0] * 6,
+        })
+        return {"frames": 1, "end": "duration"}
+
+    monkeypatch.setattr(cli, "record", fake_record)
+    target = tmp_path / "run.csv"
+
+    assert cli.main(["capture", "record", "--seconds", "1", "--out", str(target), "--json"]) == 0
+
+    assert json.loads(capsys.readouterr().out) == {"ok": True, "data": {"frames": 1, "end": "duration"}}
+    header, row = target.read_text().splitlines()
+    assert len(header.split(",")) == len(row.split(",")) == 25
+    assert cli.main(["capture", "record"]) == 2

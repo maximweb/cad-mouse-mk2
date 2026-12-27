@@ -1,6 +1,7 @@
 """Command-line interface; the only module that prints."""
 
 import argparse
+import csv
 import json
 import logging
 from pathlib import Path
@@ -13,6 +14,7 @@ except ImportError as error:
     raise SystemExit(f"Missing dependency ({error.name}); run: python -m pip install -e host/python/cadmouse") from error
 
 from .discovery import connect_settings_port, list_candidate_ports, probe_ports, usb_ports
+from .capture import OUTPUT_NAMES, POSE_NAMES, RAW_NAMES
 from .maintenance import maintenance_request
 from .settings import (
     PARAMETER_TYPES,
@@ -24,6 +26,7 @@ from .settings import (
     verify_set_response,
     write_snapshot,
 )
+from .recorder import record
 from .transport import ProtocolError, exchange
 
 logger = logging.getLogger(__name__)
@@ -73,9 +76,11 @@ def main(argv=None):
         "--confirm", action="store_true", help="Confirm a destructive calibration/filesystem action"
     )
     capture_command = commands.add_parser(
-        "capture", parents=[json_option], help="Switch to or from the one-shot HID capture mode, or show its status"
+        "capture", parents=[json_option], help="Record the one-shot HID capture stream, or switch and query the mode"
     )
-    capture_command.add_argument("action", choices=("status", "enter", "exit"))
+    capture_command.add_argument("action", choices=("status", "enter", "exit", "record"))
+    capture_command.add_argument("--seconds", type=float, default=60, help="Recording length for 'record' (default: 60)")
+    capture_command.add_argument("--out", type=Path, help="CSV file written by 'record'")
     args = parser.parse_args(argv)
 
     # The stream lets colorlog drop colors for redirected output and honor NO_COLOR.
@@ -157,6 +162,28 @@ def confirm_probe(targets):
         raise UsageError("probe cancelled")
 
 
+def record_csv(args):
+    """Record the capture stream into a CSV file and return the summary."""
+    if args.out is None:
+        raise UsageError("capture record requires --out FILE")
+    if args.seconds <= 0:
+        raise UsageError("--seconds must be positive")
+    columns = ("counter", "seq", "timestamp_us", "flags", *RAW_NAMES, *POSE_NAMES, *OUTPUT_NAMES)
+    with open(args.out, "w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(columns)
+
+        def write(frame):
+            writer.writerow([
+                frame["counter"], frame["seq"], frame["timestamp_us"], frame["flags"],
+                *frame["raw_mT"], *frame["pose"], *frame["output"],
+            ])
+
+        sys.stderr.write(f"Recording {args.seconds:g} s to {args.out}; Ctrl+C stops early.\n")
+        summary = record(args.seconds, write, port=args.port, serial_number=args.serial_number)
+    return summary, "\n".join(f"{name}={value}" for name, value in summary.items())
+
+
 def run_command(args):
     """Execute one CLI command; return (JSON-serializable data, human-readable text)."""
     if args.command == "ports":
@@ -172,6 +199,9 @@ def run_command(args):
             confirm_probe(targets)
         results = probe_ports(targets)
         return results, format_ports(results, True)
+
+    if args.command == "capture" and args.action == "record":
+        return record_csv(args)
 
     connection, _ = connect_settings_port(args.port, args.serial_number)
     with connection:

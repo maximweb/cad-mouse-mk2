@@ -25,6 +25,8 @@ struct HidCaptureFrame {
     static constexpr uint8_t FLAG_FIRST_SAMPLE = 0x02;
     /** Set on the first frame queued after one or more frames were dropped on a full ring. */
     static constexpr uint8_t FLAG_OVERFLOW = 0x04;
+    /** Bits 3-7 of flags count frames modulo 32, so the host can tell how many were lost. */
+    static constexpr uint8_t COUNTER_SHIFT = 3;
 
     /** Full-range sensor scale in counts per mT, matching HallSensorController's default. */
     static constexpr float RAW_COUNTS_PER_MT = 7.7f;
@@ -35,6 +37,15 @@ struct HidCaptureFrame {
     int16_t raw[9];
     float pose[6];
     int16_t output[6];
+
+    /**
+     * @brief Store the frame counter in the upper flag bits.
+     * @param counter Running frame count; only its low 5 bits are kept.
+     */
+    void setCounter(uint8_t counter)
+    {
+        flags = static_cast<uint8_t>((flags & ((1u << COUNTER_SHIFT) - 1u)) | (counter << COUNTER_SHIFT));
+    }
 
     /**
      * @brief Serialize the frame into exactly SIZE bytes.
