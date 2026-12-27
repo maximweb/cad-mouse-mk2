@@ -27,7 +27,8 @@ workers against the same port.
 ## Pages
 
 The header shows the connection and, while the device is in capture mode, what is running and a
-**Stop** button. Buttons that cannot work right now are greyed out with the reason next to them.
+**Stop** button. It also has **Auto-connect** or **Disconnect**, so you can do both from every page.
+Buttons that cannot work right now are greyed out with the reason next to them.
 Each section reports the outcome of its own buttons, and the **(?)** beside a title or setting names
 the protocol and `cadmouse` commands behind it. **Activity** at the bottom lists the last 50 commands
 and replies; monitoring requests are hidden unless **Show polling** is ticked. The theme control in
@@ -71,13 +72,13 @@ values** and in the hover details.
 next to it. A bare file name is placed in `~/cadmouse-recordings`; a time limit is optional. The
 device reboots into capture mode and back, so the pointer does not work meanwhile, and a vendor
 driver that holds the device must be off. The settings port is released during the recording and
-reconnected afterwards. The header has **Auto-connect** or **Disconnect** on every page.
-The pose axes span the largest normalization limits of the device and grow together beyond them.
-**Delete last recording** removes the file and its
-description after asking. Plots show the last five seconds; reading and writing run in a separate
-process, so drawing them does not affect the file. The pose panel shows translation in mm on the left
-and rotation in degrees on the right, dotted; the CSV file keeps rotation in radians. A recording
-grows by roughly 17 MB per minute. Stop it before stopping the server.
+reconnected afterwards. A recording grows by roughly 17 MB per minute. Stop it before stopping the
+server; **Delete last recording** removes the file and its description after asking.
+
+Plots show the last five seconds; reading and writing run in a separate process, so drawing them does
+not affect the file. The pose panel shows translation in mm on the left and rotation in degrees on the
+right, dotted; the CSV file keeps rotation in radians. Both pose axes span the largest normalization
+limits of the device and grow together beyond them.
 
 ### Tune
 
@@ -94,6 +95,4 @@ nothing is saved until **Save to device**, which is enabled after **Stop** and k
 previous settings. **Compare with device** (key `c`) switches to the saved values and **Recentre**
 (space) resets the cube. It needs firmware with `TRY_PARAMETER`.
 
-An explicit port connection uses `IDENTIFY` and needs firmware that supports
-it. Automatic client discovery still depends on USB identity and is not used
-by the dashboard's explicit-port connection.
+Connecting to a chosen port uses `IDENTIFY` and needs firmware that supports it.

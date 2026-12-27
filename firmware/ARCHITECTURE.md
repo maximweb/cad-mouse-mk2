@@ -14,9 +14,14 @@ found a single dipole per magnet sufficient to predict the sensor readings.
 The main loop reads sensor samples and sends them to Core 1. An Extended Kalman
 Filter estimates position and rotation, along with their velocities.
 Postprocessing applies configured normalization limits, separate translation
-and rotation deadzones, and 6DoF isolation before the six pose components are
-sent as HID axes. See [configuration and tuning](CONFIGURATION.md) for the
-effect of those settings.
+and rotation deadzones, 6DoF isolation and a response curve before the six pose
+components are sent as HID axes. See [configuration and tuning](CONFIGURATION.md)
+for the effect of those settings.
+
+For recording and tuning, the device can reboot once into a capture mode that
+streams raw sensor values, the estimated pose and the output of every filter
+sample over HID instead of moving the pointer. See the
+[protocol](../protocol/PROTOCOL.md).
 
 ## Calibration and storage
 

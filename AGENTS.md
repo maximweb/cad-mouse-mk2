@@ -7,14 +7,14 @@ local, untracked files, not here.
 
 - `firmware/`: RP2040/RP2350 firmware (PlatformIO, Arduino-Pico). Shared code is built for both targets.
 - `protocol/PROTOCOL.md`: authoritative Settings CLI wire protocol. Update it in the same change as any firmware protocol change.
-- `host/`: PC-side software, one folder per language and product (currently `host/python/cadmouse`: library, CLI, tests).
+- `host/`: PC-side software, one folder per language and product (currently `host/python/cadmouse`: library, CLI, tests; `host/python/cadmouse-gui`: dashboard, tests).
 - `tools/`: PlatformIO build helpers only (`pio_port.py`, `pio_test_upload_delay.py`) and a CLI shim.
 
 ## Build and test
 
 - Firmware: `pio run -e RP2350` and `pio run -e RP2040`. Validate both targets when shared firmware code changes.
 - Host-testable firmware logic: `pio test -e native`.
-- Python: `pip install -e "host/python/cadmouse[dev]"`, then `pytest host/python/cadmouse`.
+- Python: `pip install -e "host/python/cadmouse[dev]" -e "host/python/cadmouse-gui[dev]"`, then `pytest host/python/cadmouse host/python/cadmouse-gui`.
 - Embedded compile-only check: `pio test -e <env> --without-uploading --without-testing`.
 - Keep firmware tests grouped by feature in `firmware/test/test_<area>_<target>/`; each directory is an independent PlatformIO test application. When a suite grows, split its cases into focused `.cpp` files and keep `test_main.cpp` limited to the runner.
 - Run local tests first. Run selected embedded tests only when hardware or LittleFS behavior needs validation and local tests pass. Do not upload as part of unrelated test or build checks.
