@@ -1,10 +1,15 @@
 """Command-line interface; the only module that prints."""
 
 import argparse
+from datetime import datetime
 import json
 import logging
+import math
+import os
 from pathlib import Path
+import random
 import sys
+import threading
 
 try:
     import colorlog
@@ -13,6 +18,8 @@ except ImportError as error:
     raise SystemExit(f"Missing dependency ({error.name}); run: python -m pip install -e host/python/cadmouse") from error
 
 from .discovery import connect_settings_port, list_candidate_ports, probe_ports, usb_ports
+from .keys import single_keys
+from . import limits
 from .maintenance import maintenance_request
 from .settings import (
     PARAMETER_TYPES,
@@ -79,6 +86,19 @@ def main(argv=None):
     capture_command.add_argument("action", choices=("status", "enter", "exit", "record"))
     capture_command.add_argument("--seconds", type=float, help="Time limit for 'record' (default: until Ctrl+C)")
     capture_command.add_argument("--out", type=Path, help="CSV file written by 'record'")
+    limits_command = commands.add_parser("limits", help="Guided search for the NORMALIZATION_* limits")
+    limits_actions = limits_command.add_subparsers(dest="action", required=True)
+    record_command = limits_actions.add_parser("record", parents=[json_option], help="Guide through the moves and record them")
+    record_command.add_argument("--out", type=Path, help="Session CSV file (default: a new one in ~/cadmouse-recordings)")
+    record_command.add_argument(
+        "--rounds", type=int, default=limits.ROUNDS,
+        help=f"Repetitions of every move (default and minimum: {limits.ROUNDS})",
+    )
+    suggest_command = limits_actions.add_parser("suggest", parents=[json_option], help="Compute limits from a session")
+    suggest_command.add_argument("session", type=Path, help="The session's .csv or .json file")
+    limits_apply = limits_actions.add_parser("apply", parents=[json_option], help="Write a session's limits to the device")
+    limits_apply.add_argument("session", type=Path, help="The session's .csv or .json file")
+    limits_apply.add_argument("--yes", action="store_true", help="Apply without asking")
     args = parser.parse_args(argv)
 
     # The stream lets colorlog drop colors for redirected output and honor NO_COLOR.
@@ -110,7 +130,7 @@ def report(args):
             )
             print(json.dumps({"ok": False, "error": {"code": code, "message": str(error)}}, indent=2))
         else:
-            print(f"error: {error}", file=sys.stderr)
+            logger.error("%s", error)
         return getattr(error, "exit_code", 1)
     if args.json:
         print(json.dumps({"ok": True, "data": data}, indent=2, sort_keys=True))
@@ -175,8 +195,235 @@ def record_csv(args):
     return summary, "\n".join(f"{name}={value}" for name, value in summary.items())
 
 
+def format_limits(rows):
+    table = [("SETTING", "MOVE", "CURRENT", "SUGGESTED", "HELD PER ROUND", "NOTES")]
+    for row in rows:
+        table.append((
+            row["setting"],
+            row["move"].replace("_", " "),
+            "-" if row["current"] is None else f"{row['current']:g}",
+            "-" if row["suggested"] is None else f"{row['suggested']:g}",
+            " ".join(f"{value:.2f}" for value in row["held"]) or "-",
+            "; ".join(row["notes"]),
+        ))
+    widths = [max(len(line[column]) for line in table) for column in range(5)]
+    return "\n".join(
+        "  ".join(line[column].ljust(widths[column]) for column in range(5)) + "  " + line[5] for line in table
+    )
+
+
+def say(text):
+    """Show progress on stderr, so that --json output stays parseable."""
+    print(text, file=sys.stderr, flush=True)
+
+
+def interactive(args):
+    return not args.json and sys.stdin.isatty() and sys.stderr.isatty()
+
+
+def ask(question, read_line):
+    """Return True if the user answers yes; no answer or Ctrl+C means no."""
+    sys.stderr.write(f"{question} [y/N] ")
+    sys.stderr.flush()
+    try:
+        answer = read_line()
+    except KeyboardInterrupt:
+        sys.stderr.write("\n")
+        return False
+    return (answer or "").strip().lower() in ("y", "yes")
+
+
+def symbols():
+    """Line, bullet, move and success marks, with ASCII stand-ins for limited consoles."""
+    fancy = ("\u2500", "\u2022", "\u25b6", "\u2713")
+    try:
+        "".join(fancy).encode(sys.stderr.encoding or "ascii")
+    except (UnicodeEncodeError, LookupError):
+        return "-", "-", ">", "ok:"
+    return fancy
+
+
+def styled(text, style):
+    if not sys.stderr.isatty() or "NO_COLOR" in os.environ:
+        return text
+    codes = colorlog.escape_codes.escape_codes
+    return f"{codes[style]}{text}{codes['reset']}"
+
+
+def describe_intro(rounds):
+    line, bullet, _, _ = symbols()
+    rule = line * 62
+    moves = len(limits.MOVES)
+    minutes = math.ceil(moves * rounds * 4 / 60)  # a move takes about four seconds
+
+    def bullets(*items):
+        return [f"  {bullet} {item}" for item in items]
+
+    return "\n".join([
+        rule, styled("  FIND YOUR LIMITS", "bold"), rule,
+        "Measures how far you move the knob in each direction, so that",
+        f"full speed matches your hand. {moves} moves, {rounds} rounds, about {minutes} min.",
+        "", styled("How to move", "bold"),
+        *bullets("Start from rest, hold for about a second, then let go.",
+                 "Go only as far as you would for full speed.",
+                 "Never force the twist or the lift: don't break the"),
+        "    3D-printed spring.",
+        "", styled("Keys", "bold"),
+        *bullets("r        redo the previous move", "s        skip this move", "Ctrl+C   stop early"),
+        "", styled("Before you start", "bold"),
+        *bullets("Close other programs that use the device.",
+                 "The pointer will not move during the session.",
+                 "The device reboots; don't touch the knob until the first move."),
+        rule,
+    ])
+
+
+def describe_event(event):
+    """Return the text shown for one session event."""
+    _, _, arrow, check = symbols()
+    if event.kind == "prompt":
+        hint = "r = redo previous, s = skip" if event.index else "s = skip"
+        move = styled(f"{arrow} {limits.MOVES[event.move][0]}", "bold_cyan")
+        return f"\n[{event.index + 1:2}/{event.total}]  round {event.round}        ({hint})\n  {move}"
+    if event.kind == "accepted":
+        return "\a  " + styled(f"{check} ok, let go", "green")
+    if event.kind == "repeat":
+        names = ", ".join(name.replace("_", " ") for name in event.move)
+        return "\n" + styled(f"These varied a lot and are asked again: {names}", "yellow")
+    if event.kind == "wrong_move":
+        seen = event.seen.replace("_", " ")
+        return styled(f"  that looked like '{seen}', please try again", "yellow")
+    return {
+        "too_weak": styled("  too small, please go a little further", "yellow"),
+        "too_short": styled("  too short, hold it for about a second", "yellow"),
+        "redo": "  redoing the previous move",
+        "skipped": "  skipped",
+        "review": "\nAll moves recorded. Press Enter to finish, or r to redo the last move.",
+        "finished": "Finishing.",
+    }[event.kind]
+
+
+def record_limits(args):
+    """Run a guided session and return the suggestion made from it."""
+    if args.rounds < limits.ROUNDS:
+        raise UsageError(f"--rounds must be at least {limits.ROUNDS}")
+    path = args.out or Path.home() / "cadmouse-recordings" / f"limits-{datetime.now():%Y%m%d-%H%M%S}.csv"
+    manifest = manifest_path_for(path)
+    existed = path.exists()
+    guided = interactive(args)
+
+    say(describe_intro(args.rounds))
+    if guided:
+        sys.stderr.write("Press Enter to start... ")
+        sys.stderr.flush()
+        try:
+            started = bool(sys.stdin.readline())
+        except KeyboardInterrupt:
+            started = False
+        if not started:
+            raise RuntimeError("stopped before the session started")
+    say("Starting the capture...")
+    session = limits.Session(
+        random.randrange(10000), lambda event: say(describe_event(event)), rounds=args.rounds, confirm=guided
+    )
+    stop = threading.Event()
+    rows = 0
+
+    def on_frame(frame):
+        nonlocal rows
+        for key in pressed():
+            if key == "r":
+                session.redo()
+            elif key == "s":
+                session.skip()
+            elif key == "" and session.reviewing:
+                session.finish()
+        session.feed(rows, frame["timestamp_us"] / 1e6, frame["pose"])
+        rows += 1
+        if session.done:
+            stop.set()
+
+    try:
+        with single_keys(sys.stdin) as pressed:
+            summary = record_to_csv(
+                path, None, port=args.port, serial_number=args.serial_number, stop=stop, on_frame=on_frame
+            )
+    except BaseException:
+        if not rows and not existed:  # leave no empty file behind when the capture never started
+            path.unlink(missing_ok=True)
+        raise
+    description = json.loads(manifest.read_text(encoding="utf-8"))
+    description.update(seed=session.seed, rounds=session.rounds, moves=session.records)
+    manifest.write_text(json.dumps(description, indent=2) + "\n", encoding="utf-8")
+    if not session.records:
+        raise RuntimeError(f"no moves were recorded ({summary['end']}); see {path}")
+    _, suggestion = limits.load_session(path)
+    complete = session.done or session.reviewing
+    data = {"session": str(path), "complete": complete, "lost_frames": summary["lost_frames"], "limits": suggestion}
+    text = [format_limits(suggestion), "", f"Session saved to {path}"]
+    if not complete:
+        text.append(f"The session ended early ({summary['end']}); the suggestion covers only the recorded moves.")
+    if summary["lost_frames"]:
+        text.append(f"{summary['lost_frames']} frames were lost.")
+    text.append(f"Apply later with: cadmouse limits apply {path}")
+    text = "\n".join(text)
+    if guided and summary.get("returned_to_normal", True):
+        return offer_apply(args, path, data, text, sys.stdin.readline)
+    return data, text
+
+
+def offer_apply(args, path, data, text, read_line):
+    """Show a suggestion and write it to the device if the user wants that now."""
+    print(text, flush=True)
+    if not ask("\nApply these limits to the device now?", read_line):
+        return data, "Nothing applied."
+    connection, _ = connect_settings_port(args.port, args.serial_number)
+    suggestion = data["limits"] if isinstance(data, dict) else data
+    with connection:
+        _, result = apply_limits(connection, suggestion, path)
+    return data, result
+
+
+def apply_limits(connection, suggestion, session_path, confirm=None):
+    """Back up the device settings, then write the suggested limits.
+
+    confirm, if given, is called with the number of changes and must return True to go ahead.
+    """
+    current = fetch_settings(connection)
+    changes = {}
+    for row in suggestion:
+        row["current"] = current[row["setting"]]
+        if row["suggested"] is not None and abs(row["suggested"] - row["current"]) > 1e-4:
+            changes[row["setting"]] = row["suggested"]
+    if not changes:
+        return {"applied": {}, "backup": None}, "Nothing to change."
+    if confirm is not None and not confirm(len(changes)):
+        return {"applied": {}, "backup": None}, "Nothing applied."
+    backup = session_path.with_name(f"{session_path.stem}-backup-{datetime.now():%Y%m%d-%H%M%S}.json")
+    write_snapshot(backup, current)
+    assignments, _ = prepare_patch(changes, current)
+    applied = {}
+    for name, expected, wire_value in assignments:
+        response = exchange(connection, f"SET_PARAMETER {name}={wire_value}")
+        applied[name] = verify_set_response(name, expected, response)
+    text = "\n".join(f"OK {name}={value}" for name, value in applied.items())
+    text += f"\nPrevious settings saved to {backup}; restore them with: cadmouse apply {backup}"
+    return {"applied": applied, "backup": str(backup)}, text
+
+
 def run_command(args):
     """Execute one CLI command; return (JSON-serializable data, human-readable text)."""
+    if args.command == "limits":
+        if args.action == "record":
+            return record_limits(args)
+        _, suggestion = limits.load_session(args.session)
+        if args.action == "suggest":
+            if interactive(args):
+                return offer_apply(args, args.session, suggestion, format_limits(suggestion), sys.stdin.readline)
+            return suggestion, format_limits(suggestion)
+        if not args.yes and not sys.stdin.isatty():
+            raise UsageError("applying needs confirmation; pass --yes when not running interactively")
+
     if args.command == "ports":
         if (args.yes or args.all) and not args.probe:
             raise UsageError("--yes and --all require --probe")
@@ -196,6 +443,12 @@ def run_command(args):
 
     connection, _ = connect_settings_port(args.port, args.serial_number)
     with connection:
+        if args.command == "limits":
+            def confirm(count):
+                say(format_limits(suggestion))
+                return ask(f"Apply {count} limits?", sys.stdin.readline)
+
+            return apply_limits(connection, suggestion, args.session, None if args.yes else confirm)
         if args.command == "get":
             settings = fetch_settings(connection)
             return settings, "\n".join(f"{name}={json.dumps(value)}" for name, value in settings.items())

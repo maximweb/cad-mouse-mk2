@@ -55,6 +55,27 @@ The device does not move the pointer or report buttons while recording. The summ
 frame rate, timing, lost frames and how the recording ended (`silence` means the stream stopped).
 A program that holds the HID device exclusively, such as a vendor driver, may prevent recording.
 
+## Finding your limits
+
+The twelve `NORMALIZATION_*` limits say how far you move the knob for full output in each
+direction. A guided session measures that (needs the `capture` extra, as above):
+
+```sh
+cadmouse limits record                 # about 36 moves, then shows the suggestion
+cadmouse limits suggest session.csv    # recompute from a saved session, no device needed
+cadmouse limits apply session.csv      # back up the settings, then write the limits
+```
+
+`record` shows one move at a time. Start from rest, hold for about a second and let go; go only as
+far as you would for full speed, and never force the twist or the lift, or the 3D-printed spring may
+break. Press `r` to redo the previous move or `s` to skip one; no Enter needed. The pointer does not move
+during the session. `--rounds N` repeats every move more often (default and minimum 3).
+
+The suggestion is 90 % of the typical held deflection over the repetitions. A move whose repetitions
+differ by more than 30 % is asked again. A rotation whose two directions differ by 15 % or less gets
+one value for both. In a terminal, `record` and `suggest` offer to apply the result; writing always
+asks first and saves your previous settings next to the session.
+
 ## Ports and discovery
 
 `ports` lists serial-port names and available metadata without opening ports,
