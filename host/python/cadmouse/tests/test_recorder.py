@@ -62,7 +62,7 @@ def test_read_frames_reports_a_silent_device():
 
 
 def test_record_leaves_capture_mode_when_the_device_cannot_be_opened(monkeypatch):
-    monkeypatch.setattr(recorder, "enter_capture_mode", lambda *args: (1, 2, "serial"))
+    monkeypatch.setattr(recorder, "enter_capture_mode", lambda *args: ((1, 2, "serial"), {}))
     monkeypatch.setattr(recorder, "open_capture_device", MagicMock(side_effect=recorder.CaptureError("held")))
     leave = MagicMock(return_value=True)
     monkeypatch.setattr(recorder, "exit_capture_mode", leave)
@@ -109,3 +109,22 @@ def test_exit_capture_mode_waits_for_the_rebooted_device(monkeypatch):
 
     assert recorder.exit_capture_mode() is True
     assert sent == ["GET_CAPTURE_STATUS", "EXIT_CAPTURE_MODE", "GET_CAPTURE_STATUS"]
+
+
+def test_context_is_read_before_the_device_enters_capture_mode(monkeypatch):
+    sent = []
+
+    def fake_exchange(connection, command):
+        sent.append(command)
+        return {"mode": "NORMAL", "PROTOCOL_VERSION": "1"}
+
+    monkeypatch.setattr(recorder, "connect_settings_port", lambda *args: (MagicMock(), "port"))
+    monkeypatch.setattr(recorder, "_usb_identity", lambda name: (1, 2, "serial"))
+    monkeypatch.setattr(recorder, "exchange", fake_exchange)
+    monkeypatch.setattr(recorder, "fetch_settings", lambda connection: {"LED_BRIGHTNESS": 40})
+
+    identity, context = recorder.enter_capture_mode()
+
+    assert identity == (1, 2, "serial")
+    assert context["settings"] == {"LED_BRIGHTNESS": 40}
+    assert sent == ["GET_CAPTURE_STATUS", "HELLO", "GET_CALIBRATION_DATA", "ENTER_CAPTURE_MODE"]

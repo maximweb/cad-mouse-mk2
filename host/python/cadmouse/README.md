@@ -46,6 +46,9 @@ Needs the extra dependency: `python -m pip install -e "host/python/cadmouse[capt
 cadmouse capture record --seconds 60 --out run.csv
 ```
 
+Next to `run.csv` it writes `run.json` with the time, the settings and calibration read before the
+capture, and the summary.
+
 The command reboots the device into capture mode, records the HID stream, and reboots it back.
 The device does not move the pointer or report buttons while recording. The summary shows the
 frame rate, timing, lost frames and how the recording ended (`silence` means the stream stopped).

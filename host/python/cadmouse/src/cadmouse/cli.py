@@ -4,6 +4,7 @@ import argparse
 import csv
 import json
 import logging
+from datetime import datetime, timezone
 from pathlib import Path
 import sys
 
@@ -168,6 +169,9 @@ def record_csv(args):
         raise UsageError("capture record requires --out FILE")
     if args.seconds <= 0:
         raise UsageError("--seconds must be positive")
+    manifest_path = args.out.with_suffix(".json")
+    if manifest_path == args.out:
+        raise UsageError("--out must not end in .json, which is used for the recording's description")
     columns = ("counter", "seq", "timestamp_us", "flags", *RAW_NAMES, *POSE_NAMES, *OUTPUT_NAMES)
     with open(args.out, "w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
@@ -180,7 +184,19 @@ def record_csv(args):
             ])
 
         sys.stderr.write(f"Recording {args.seconds:g} s to {args.out}; Ctrl+C stops early.\n")
+        started = datetime.now(timezone.utc).isoformat(timespec="seconds")
         summary = record(args.seconds, write, port=args.port, serial_number=args.serial_number)
+
+    # No USB identity or port names here: recordings may be shared.
+    manifest = {
+        "recorded_at": started,
+        "csv": args.out.name,
+        "columns": list(columns),
+        "device": summary.pop("device"),
+        "summary": summary,
+    }
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    summary = {**summary, "manifest": str(manifest_path)}
     return summary, "\n".join(f"{name}={value}" for name, value in summary.items())
 
 

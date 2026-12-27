@@ -7,6 +7,7 @@ from serial.tools import list_ports
 
 from . import capture
 from .discovery import connect_settings_port
+from .settings import fetch_settings
 from .transport import ProtocolError, exchange
 
 logger = logging.getLogger(__name__)
@@ -39,19 +40,43 @@ def _usb_identity(port_name):
     raise CaptureError(f"no USB information for {port_name}")
 
 
+def _device_context(connection):
+    """Read what is needed to interpret a recording later."""
+    context = {"protocol_version": exchange(connection, "HELLO").get("PROTOCOL_VERSION")}
+    context["settings"] = fetch_settings(connection)
+    try:
+        context["calibration"] = exchange(connection, "GET_CALIBRATION_DATA")
+    except ProtocolError as error:
+        logger.warning("calibration data is not available: %s", error)
+        context["calibration"] = None
+    return context
+
+
 def enter_capture_mode(port=None, serial_number=None):
-    """Put the device into capture mode, which reboots it unless it is already there.
+    """Read the device context, then put the device into capture mode, which reboots it.
+
+    A device that is already in capture mode is returned to normal mode first, so that the context
+    is never read while frames are streaming.
 
     Returns:
-        The (vid, pid, serial number) needed to find its HID interface.
+        A tuple of the (vid, pid, serial number) needed to find the HID interface, and a dictionary
+        with protocol version, settings and calibration.
+
+    Raises:
+        CaptureError: The device could not be returned to normal mode first.
     """
     connection, port_name = connect_settings_port(port, serial_number)
+    if exchange(connection, "GET_CAPTURE_STATUS").get("mode") == "CAPTURE":
+        connection.close()
+        if not exit_capture_mode(port, serial_number):
+            raise CaptureError("the device did not leave capture mode; unplug it and retry")
+        connection, port_name = connect_settings_port(port, serial_number)
     with connection:
         identity = _usb_identity(port_name)
-        if exchange(connection, "GET_CAPTURE_STATUS").get("mode") != "CAPTURE":
-            logger.info("entering capture mode, the device reboots")
-            exchange(connection, "ENTER_CAPTURE_MODE")
-    return identity
+        context = _device_context(connection)
+        logger.info("entering capture mode, the device reboots")
+        exchange(connection, "ENTER_CAPTURE_MODE")
+    return identity, context
 
 
 def exit_capture_mode(port=None, serial_number=None, timeout=15):
@@ -196,13 +221,14 @@ def record(duration, on_frame, port=None, serial_number=None, hid_module=None):
         hid_module: Replacement for the hidapi module.
 
     Returns:
-        The summary of read_frames() plus ``returned_to_normal``.
+        The summary of read_frames() plus ``returned_to_normal`` and ``device``, the context
+        read by enter_capture_mode().
 
     Raises:
         CaptureError: The capture stream could not be opened.
     """
     hid_module = hid_module or _load_hid()
-    identity = enter_capture_mode(port, serial_number)
+    identity, context = enter_capture_mode(port, serial_number)
     try:
         device = open_capture_device(identity, hid_module)
         try:
@@ -213,4 +239,5 @@ def record(duration, on_frame, port=None, serial_number=None, hid_module=None):
         # Port names can change across the reboot, so only an explicit port is reused.
         returned = exit_capture_mode(port, identity[2])
     summary["returned_to_normal"] = returned
+    summary["device"] = context
     return summary

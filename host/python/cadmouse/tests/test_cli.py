@@ -147,14 +147,23 @@ def test_capture_record_writes_frames_and_prints_the_summary(monkeypatch, capsys
             "counter": 1, "seq": 2, "timestamp_us": 3, "flags": 0,
             "raw_mT": [0.5] * 9, "pose": [1.0] * 6, "output": [0.0] * 6,
         })
-        return {"frames": 1, "end": "duration"}
+        return {"frames": 1, "end": "duration", "device": {"settings": {"LED_BRIGHTNESS": 40}}}
 
     monkeypatch.setattr(cli, "record", fake_record)
     target = tmp_path / "run.csv"
 
     assert cli.main(["capture", "record", "--seconds", "1", "--out", str(target), "--json"]) == 0
 
-    assert json.loads(capsys.readouterr().out) == {"ok": True, "data": {"frames": 1, "end": "duration"}}
+    manifest_path = tmp_path / "run.json"
+    assert json.loads(capsys.readouterr().out) == {
+        "ok": True,
+        "data": {"frames": 1, "end": "duration", "manifest": str(manifest_path)},
+    }
+    manifest = json.loads(manifest_path.read_text())
+    assert manifest["device"] == {"settings": {"LED_BRIGHTNESS": 40}}
+    assert manifest["summary"] == {"frames": 1, "end": "duration"}
+    assert manifest["csv"] == "run.csv"
+    assert cli.main(["capture", "record", "--out", str(manifest_path)]) == 2
     header, row = target.read_text().splitlines()
     assert len(header.split(",")) == len(row.split(",")) == 25
     assert cli.main(["capture", "record"]) == 2
