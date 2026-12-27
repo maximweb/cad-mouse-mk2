@@ -32,6 +32,8 @@ reboots into capture mode and back, so the pointer does not work meanwhile, and 
 holds the device must be off. The settings port is released during the recording and reconnected
 afterwards. Plots show the last five seconds, about four times a second. Reading and writing run in a separate
 process, so drawing them does not affect the file.
+The pose panel shows translation in mm on the left and rotation in degrees on the right, dotted;
+the CSV file keeps rotation in radians.
 A recording grows by roughly 17 MB per minute. Stop the recording before stopping the server.
 
 ## Use

@@ -1,5 +1,7 @@
 """Layout and plots of the extended capture section."""
 
+import math
+
 from dash import dcc, html
 
 from cadmouse.capture import OUTPUT_NAMES, POSE_NAMES, RAW_NAMES
@@ -7,9 +9,13 @@ from cadmouse.capture import OUTPUT_NAMES, POSE_NAMES, RAW_NAMES
 PLOT_SECONDS = 5.0
 # Each bucket keeps its minimum and maximum, which bounds a trace to twice this many points.
 PLOT_BUCKETS = 400
+# The three panels use y, y2 and y3; this one overlays the pose panel.
+_ROTATION_AXIS = "y4"
+# Half-height of the pose axes (mm and degrees) when the knob is at rest.
+_MIN_POSE_RANGE = 0.1
 _PANELS = (
     ("Raw sensors (mT)", "raw_mT", RAW_NAMES),
-    ("Filter pose (translation, rotation in rad)", "pose", POSE_NAMES),
+    ("Filter pose, before normalization (left: mm, right: degrees)", "pose", POSE_NAMES),
     ("Final output (full scale = 1)", "output", OUTPUT_NAMES),
 )
 
@@ -28,6 +34,20 @@ def decimate(times, values, buckets=PLOT_BUCKETS):
             thinned_times.append(times[index])
             thinned_values.append(values[index])
     return thinned_times, thinned_values
+
+
+def _split_pose_axis(layout, translation_axis, traces, grid_color):
+    """Give rotation its own right-hand axis, with both zeros on the same line."""
+    translation = layout[translation_axis]
+    translation["title"] = {"text": "mm"}
+    rotation = {"overlaying": translation_axis.replace("axis", ""), "side": "right", "showgrid": False,
+                "title": {"text": "degrees"}, "gridcolor": grid_color}
+    layout["yaxis" + _ROTATION_AXIS[1:]] = rotation
+    for axis, group in ((translation, traces[:3]), (rotation, traces[3:])):
+        peak = max((abs(value) for trace in group for value in trace["y"]), default=0.0)
+        # A floor keeps sensor noise at rest from filling the whole panel.
+        limit = max(peak * 1.1, _MIN_POSE_RANGE)
+        axis["range"] = [-limit, limit]
 
 
 def capture_figure(frames, theme="light"):
@@ -50,6 +70,8 @@ def capture_figure(frames, theme="light"):
     layout = {
         "height": 720,
         "margin": {"l": 50, "r": 10, "t": 30, "b": 40},
+        # Keeps the legend clear of the rotation axis.
+        "legend": {"x": 1.08},
         "paper_bgcolor": "rgba(0,0,0,0)",
         "plot_bgcolor": "rgba(0,0,0,0)",
         "font": {"color": text_color},
@@ -68,9 +90,19 @@ def capture_figure(frames, theme="light"):
             "xanchor": "left", "yanchor": "bottom", "showarrow": False,
         })
         for channel, name in enumerate(names):
-            x, y = decimate(times, [frame[key][channel] for frame in frames])
-            traces.append({"type": "scatter", "mode": "lines", "name": name, "x": x, "y": y,
-                           "yaxis": f"y{axis}", "line": {"width": 1}})
+            values = [frame[key][channel] for frame in frames]
+            trace_axis, line, label = f"y{axis}", {"width": 1}, name
+            if key == "pose":
+                if channel >= 3:
+                    values = [math.degrees(value) for value in values]
+                    trace_axis, line, label = _ROTATION_AXIS, {"width": 1, "dash": "dot"}, f"{name} (°)"
+                else:
+                    label = f"{name} (mm)"
+            x, y = decimate(times, values)
+            traces.append({"type": "scatter", "mode": "lines", "name": label, "x": x, "y": y,
+                           "yaxis": trace_axis, "line": line})
+        if key == "pose":
+            _split_pose_axis(layout, f"yaxis{axis}", traces[-len(names):], grid_color)
     return {"data": traces, "layout": layout}
 
 

@@ -151,3 +151,16 @@ def test_slow_dashboard_does_not_block_or_miscount_the_recording():
     received = [messages.get_nowait() for _ in range(messages.qsize())]
     assert received[1][2:] == (3, 1)
     assert received[2] == ("done", {"end": "duration"}, None)
+
+
+def test_pose_rotation_is_plotted_in_degrees_on_its_own_axis():
+    moved = frame(1)
+    moved["pose"] = [0.5, 0.0, 0.0, 0.0, 0.0, 3.14159265 / 18]
+    figure = capture_figure([moved])
+    traces = {trace["name"]: trace for trace in figure["data"]}
+    assert traces["rz (°)"]["y"][0] == pytest.approx(10.0)
+    assert traces["rz (°)"]["yaxis"] == "y4"
+    assert traces["x (mm)"]["yaxis"] == "y2"
+    for axis in ("yaxis2", "yaxis4"):
+        low, high = figure["layout"][axis]["range"]
+        assert low == -high
