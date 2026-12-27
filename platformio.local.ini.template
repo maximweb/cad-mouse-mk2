@@ -1,0 +1,7 @@
+; Optional local overrides. Copy this file to platformio.local.ini and adjust it.
+; platformio.ini loads that copy if it exists; keep it out of version control.
+[env]
+; board_build.arduino.earlephilhower.usb_vid =
+; board_build.arduino.earlephilhower.usb_pid =
+; board_build.arduino.earlephilhower.usb_manufacturer =
+board_build.arduino.earlephilhower.usb_product = CAD Mouse MK2

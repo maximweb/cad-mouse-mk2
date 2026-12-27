@@ -17,6 +17,13 @@ pio run -e RP2350
 pio run -e RP2040
 ```
 
+### Local USB identity
+
+The USB identity of a build can be set without editing the shared configuration. Copy
+[`platformio.local.ini.template`](../platformio.local.ini.template) to `platformio.local.ini` and
+adjust it; `platformio.ini` loads that file if it exists. The template only sets the product name.
+The commented entries show what else can be overridden. Keep your copy out of version control.
+
 ## Overview
 
 This alternative firmware estimates six-degree-of-freedom motion from Hall
