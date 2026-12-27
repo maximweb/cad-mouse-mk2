@@ -38,7 +38,7 @@ verified with `IDENTIFY`.
 | `FORMAT_KEEP_SETTINGS CONFIRM`                      | Formats LittleFS, clears calibration, and restores the runtime snapshot                                                          |
 | `FACTORY_RESET CONFIRM`                             | Formats LittleFS and synchronously saves runtime defaults and calibration defaults                                               |
 | `GET_CAPTURE_STATUS`                                | `OK mode=NORMAL` or `OK mode=CAPTURE`                                                                                            |
-| `ENTER_CAPTURE_MODE`                                | `OK mode=CAPTURE rebooting`, then the device reboots; `ERR REJECTED` outside running states                                      |
+| `ENTER_CAPTURE_MODE`                                | `OK mode=CAPTURE rebooting`, then the device reboots; `ERR REJECTED` unless running or asleep                                      |
 | `EXIT_CAPTURE_MODE`                                 | `OK mode=NORMAL rebooting` when in capture mode, otherwise `OK mode=NORMAL`                                                      |
 
 `last_result` describes the latest calibration attempt since boot: `NONE`, `OK`, `SAVE_FAILED`

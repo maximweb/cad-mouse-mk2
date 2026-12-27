@@ -298,9 +298,10 @@ void SerialCommandController::processCommand(char* command)
             sendError("INVALID_ARGUMENT");
             return;
         }
-        // Only from running states: the capture stream is produced by the running filter pipeline.
+        // Sleep is accepted too: the reboot wakes the device. Boot, calibration and sensor errors are not
+        // interrupted.
         const StateMachine::State state = m_state_machine.get_state();
-        if (state != StateMachine::State::RUNNING && state != StateMachine::State::RUNNING_WITHOUT_CALIBRATION) {
+        if (state != StateMachine::State::RUNNING && state != StateMachine::State::RUNNING_WITHOUT_CALIBRATION && state != StateMachine::State::SLEEP) {
             sendError("REJECTED");
             return;
         }
