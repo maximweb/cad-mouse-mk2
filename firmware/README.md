@@ -5,6 +5,8 @@ This is an alternative implementation for the awesome CAD Mouse MK2
 
 *I am not affiliated with the original author in any kind.*
 
+See the [changelog and roadmap](../CHANGELOG.md) for what has changed and what may come.
+
 I opted for a reimplementation rather than a fork because I wanted to learn how it works. Yet, several features closely follow the original implementation.
 
 ## Hardware and builds

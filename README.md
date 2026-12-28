@@ -8,6 +8,9 @@ This is the second iteration of my DIY CAD Mouse, rebuilt to behave like a real 
 
 ## Firmware
 
+> This fork replaces the original firmware and adds host tools. See the
+> [changelog and roadmap](CHANGELOG.md).
+
 The firmware turns readings from three magnetic sensors into 6DoF HID input
 using a dipole model and extended Kalman filter. It supports RP2040 and RP2350
 boards, persistent calibration and runtime settings.
